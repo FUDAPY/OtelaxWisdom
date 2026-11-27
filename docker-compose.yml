@@ -52,6 +52,8 @@ services:
     image: ghcr.io/tashfeenahmed/freellmapi:latest
     container_name: otelaxwisdom-freellmapi
     restart: unless-stopped
+    environment:
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
     ports:
       - "127.0.0.1:3001:3001"
     volumes:
