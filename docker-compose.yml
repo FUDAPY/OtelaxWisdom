@@ -93,8 +93,8 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-}
       ADMIN_NAME: ${ADMIN_NAME:-Admin User}
-    ports:
-      - "${PORT:-3000}:3000"
+    expose:
+      - "3000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -104,6 +104,7 @@ services:
         condition: service_started
     networks:
       - otelax-net
+      - dokploy-network
 
 networks:
   otelax-net:
