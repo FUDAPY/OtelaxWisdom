@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-otelax_admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-otelax_secret_pass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-otelax_wisdom}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
@@ -25,7 +25,7 @@ services:
     container_name: otelax-neo4j
     restart: unless-stopped
     environment:
-      NEO4J_AUTH: ${NEO4J_AUTH:-neo4j/cambiar_este_password_seguro}
+      NEO4J_AUTH: ${NEO4J_AUTH:-neo4j/CHANGE_ME_NEO4J_PASSWORD}
       NEO4J_PLUGINS: '["apoc"]'
       NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
       NEO4J_dbms_memory_pagecache_size: "512M"
@@ -48,6 +48,17 @@ services:
     networks:
       - otelax-net
 
+  freellmapi:
+    image: ghcr.io/tashfeenahmed/freellmapi:latest
+    container_name: otelaxwisdom-freellmapi
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - freellmapi_data:/app/data
+    networks:
+      - otelax-net
+
   backend:
     build:
       context: .
@@ -59,18 +70,26 @@ services:
       PORT: ${PORT:-3000}
       API_PREFIX: ${API_PREFIX:-/api/v1}
       POSTGRES_USER: ${POSTGRES_USER:-otelax_admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-otelax_secret_pass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-otelax_wisdom}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       NEO4J_URI: bolt://neo4j:7687
       NEO4J_USER: ${NEO4J_USER:-neo4j}
-      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-cambiar_este_password_seguro}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-CHANGE_ME_NEO4J_PASSWORD}
+      AI_PROVIDER: ${AI_PROVIDER:-freellmapi}
+      FREELLMAPI_BASE_URL: ${FREELLMAPI_BASE_URL:-http://freellmapi:3001/v1}
+      FREELLMAPI_API_KEY: ${FREELLMAPI_API_KEY:-}
+      FREELLMAPI_MODEL: ${FREELLMAPI_MODEL:-auto}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
-      LLM_MODEL: ${LLM_MODEL:-llama3:8b}
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      LLM_MODEL: ${LLM_MODEL:-auto}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-CHANGE_ME_JWT_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-}
+      ADMIN_NAME: ${ADMIN_NAME:-Admin User}
     ports:
       - "${PORT:-3000}:3000"
     depends_on:
@@ -78,6 +97,8 @@ services:
         condition: service_healthy
       neo4j:
         condition: service_healthy
+      freellmapi:
+        condition: service_started
     networks:
       - otelax-net
 
@@ -95,4 +116,6 @@ volumes:
   neo4j_import:
     driver: local
   neo4j_plugins:
+    driver: local
+  freellmapi_data:
     driver: local

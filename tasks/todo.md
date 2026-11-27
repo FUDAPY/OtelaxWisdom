@@ -3,7 +3,8 @@
 - [x] Crear SPEC.md con alcance, criterios de aceptación y non-goals
 - [x] Crear docker-compose.yml con PostgreSQL (pgvector), Neo4j y Backend Node.js
 - [x] Crear .env.example y .gitignore para hardening de seguridad
-- [x] Crear README.md completo con visión de Otelax Dev y guía de despliegue
+- [x] Crear README.md completo bilingüe con visión de Otelax Dev y guía de despliegue
+- [x] Crear LICENSE con licencia MIT asignada a Giuliano Emanuel María Catella Riveros - Otelax Dev
 - [x] Inicializar package.json con dependencias (express, pg, neo4j-driver, etc.)
 - [x] Implementar configuración de conexiones y esquemas de persistencia (Postgres + Neo4j)
 - [x] Implementar servicio de embeddings y normalizador de texto legal con regex
@@ -15,4 +16,11 @@
 - [x] Implementar componente de grafo interactivo (`src/components/KnowledgeGraph.js`)
 - [x] Implementar panel lateral forense y chat RAG (`src/components/RagPanel.js`)
 - [x] Implementar layout split-screen en Next.js (`src/app/page.js`)
-- [x] Suite de pruebas automatizadas y chequeo sintáctico verificados al 100%
+- [x] Integrar servicio FreeLLMAPI en docker-compose.yml y variables en .env.example
+- [x] Implementar cliente FreeLLMAPI nativo (/v1/chat/completions) y endpoint GET /api/health/ai
+- [x] Implementar tabla de usuarios y script de seed idempotente desde variables de entorno
+- [x] Implementar middleware JWT, login con rate-limiting y endpoint change-password
+- [x] Implementar vista institucional de login (/login) en tema claro (#F8FAFC, #FFFFFF, #E2E8F0, #0F2342) con redirección obligatoria
+- [x] Integrar botón de cerrar sesión e indicador de IA en el dashboard
+- [x] Validar sintaxis, docker compose config, y suite de pruebas unitarias (11/11 pruebas superadas al 100%)
+- [ ] Commit y push a GitHub con blindaje estricto

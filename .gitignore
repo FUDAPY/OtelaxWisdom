@@ -4,11 +4,35 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Entorno y Secretos
+# Variables de entorno y secretos
 .env
-.env*.local
-*.pem
+.env.*
+!.env.example
 *.key
+*.pem
+*.crt
+*.p12
+*.pfx
+secrets/
+credentials*.json
+
+# Archivos y carpetas internas de agentes/herramientas de IA
+.antigravity/
+.claude/
+.cursor/
+.cursorrules
+.cline/
+.clinerules
+.continue/
+.aider*
+.windsurf/
+.codex/
+.gemini/
+.mcp.json
+mcp.json
+CLAUDE.md
+AGENTS.md
+PROMPT*.md
 
 # Persistencia de Contenedores y Datos Locales
 volumes/
@@ -17,11 +41,20 @@ neo4j_data/
 neo4j_logs/
 neo4j_import/
 neo4j_plugins/
+freellmapi_data/
+
+# Dumps, bases de datos locales y respaldos
+*.sqlite
+*.db
+backups/
+uploads/
 
 # Builds y Cobertura
 dist/
 build/
 coverage/
+.next/
+out/
 
 # Logs del Sistema
 logs/

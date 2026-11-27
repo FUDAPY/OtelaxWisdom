@@ -7,6 +7,20 @@ const initPostgresSchema = async () => {
   await query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp";`);
   await query(`CREATE EXTENSION IF NOT EXISTS vector;`);
 
+  // Tabla de usuarios para autenticación y control de acceso
+  await query(`
+    CREATE TABLE IF NOT EXISTS usuarios (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      email VARCHAR(255) UNIQUE NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      role VARCHAR(50) DEFAULT 'ADMIN',
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS idx_usuarios_email ON usuarios(email);`);
+
   // Tabla cabecera de normativas legales
   await query(`
     CREATE TABLE IF NOT EXISTS normativas (
