@@ -20,6 +20,20 @@ function parseCookies(cookieHeader) {
 }
 
 /**
+ * Determina si la petición corresponde a un endpoint de API o espera JSON
+ * @param {Object} req
+ * @returns {boolean}
+ */
+function isApiRequest(req) {
+  return (
+    (req.originalUrl || '').startsWith('/api') ||
+    (req.baseUrl || '').startsWith('/api') ||
+    (req.path || '').startsWith('/api') ||
+    Boolean(req.headers?.accept?.includes('application/json'))
+  );
+}
+
+/**
  * Middleware para requerir autenticación JWT obligatoria
  */
 function requireAuth(req, res, next) {
@@ -45,7 +59,7 @@ function requireAuth(req, res, next) {
   }
 
   if (!token) {
-    if (req.path.startsWith('/api') || req.headers.accept?.includes('application/json')) {
+    if (isApiRequest(req)) {
       return res.status(401).json({
         error: 'Unauthorized',
         message: 'Acceso no autorizado. Inicie sesión para acceder a este recurso.'
@@ -56,7 +70,7 @@ function requireAuth(req, res, next) {
 
   const user = verifyToken(token);
   if (!user) {
-    if (req.path.startsWith('/api') || req.headers.accept?.includes('application/json')) {
+    if (isApiRequest(req)) {
       return res.status(401).json({
         error: 'Unauthorized',
         message: 'Token de sesión inválido o expirado. Inicie sesión nuevamente.'

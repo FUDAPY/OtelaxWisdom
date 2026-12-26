@@ -13,9 +13,10 @@ export default function LoginPage() {
 
   // Redirección si ya cuenta con sesión activa
   useEffect(() => {
-    fetch('/api/auth/me')
+    fetch('/api/auth/me', { headers: { Accept: 'application/json' } })
       .then(res => {
-        if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && !res.redirected && contentType.includes('application/json')) {
           router.push('/');
         }
       })

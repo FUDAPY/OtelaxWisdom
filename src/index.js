@@ -14,6 +14,7 @@ const { renderLoginView } = require('./views/loginView');
 const { renderDashboardView } = require('./views/dashboardView');
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Middlewares de seguridad con soporte para scripts CDN del dashboard y canvas
 app.use(helmet({

@@ -103,9 +103,10 @@ function renderLoginView() {
 
   <script>
     // Verificación de sesión activa previa (redirección automática al dashboard)
-    fetch('/api/auth/me')
+    fetch('/api/auth/me', { headers: { Accept: 'application/json' } })
       .then(res => {
-        if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && !res.redirected && contentType.includes('application/json')) {
           window.location.href = '/';
         }
       })

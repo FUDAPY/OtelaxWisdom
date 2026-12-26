@@ -52,3 +52,35 @@ test('AuthMiddleware: Acepta solicitud con Authorization Bearer JWT válido', ()
   assert.ok(req.user);
   assert.equal(req.user.email, 'admin@example.com');
 });
+
+test('AuthMiddleware: Ruta montada /api devuelve 401 JSON sin redirigir incluso con Accept */*', () => {
+  let statusCode = 0;
+  let jsonResponse = null;
+  let redirected = false;
+
+  const req = {
+    baseUrl: '/api',
+    path: '/auth/me',
+    originalUrl: '/api/auth/me',
+    headers: { accept: '*/*' },
+    cookies: {}
+  };
+
+  const res = {
+    status: (code) => {
+      statusCode = code;
+      return {
+        json: (data) => { jsonResponse = data; }
+      };
+    },
+    redirect: () => { redirected = true; }
+  };
+
+  let nextCalled = false;
+  requireAuth(req, res, () => { nextCalled = true; });
+
+  assert.equal(statusCode, 401);
+  assert.equal(jsonResponse?.error, 'Unauthorized');
+  assert.equal(redirected, false);
+  assert.equal(nextCalled, false);
+});
