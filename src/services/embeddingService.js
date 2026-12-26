@@ -3,6 +3,7 @@ const config = require('../config/env');
 class EmbeddingService {
   constructor() {
     this._warnedUnavailable = false;
+    this._unavailableUntil = 0;
   }
 
   /**
@@ -15,6 +16,10 @@ class EmbeddingService {
   async generateEmbedding(text) {
     const cleanText = String(text || '').replace(/\n+/g, ' ').trim();
     if (!cleanText) return null;
+
+    if (Date.now() < this._unavailableUntil) {
+      return null;
+    }
 
     const provider = (config.ai.embeddingProvider || config.ai.provider || 'none').toLowerCase();
     if (provider === 'none' || provider === 'freellmapi' || provider === 'disabled') {
@@ -30,6 +35,7 @@ class EmbeddingService {
       }
       return null;
     } catch (err) {
+      this._unavailableUntil = Date.now() + 5 * 60 * 1000;
       if (!this._warnedUnavailable) {
         console.warn(`[EmbeddingService] Proveedor (${provider}) no disponible; usando búsqueda híbrida FTS + trigramas: ${err.message}`);
         this._warnedUnavailable = true;

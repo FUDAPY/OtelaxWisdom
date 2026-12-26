@@ -71,6 +71,7 @@ class KnowledgeSyncService {
     let processed = 0;
     let ingested = 0;
     let skipped = 0;
+    const sampleErrors = [];
 
     try {
       const treeUrl = `https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`;
@@ -127,6 +128,9 @@ class KnowledgeSyncService {
             else ingested++;
           } catch (fileErr) {
             skipped++;
+            if (sampleErrors.length < 3) {
+              sampleErrors.push(`${item.path}: ${fileErr.message}`);
+            }
             console.warn(`[KnowledgeSync] Error ingestando ${item.path}: ${fileErr.message}`);
           }
         }
@@ -134,12 +138,14 @@ class KnowledgeSyncService {
 
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
+      const hasFatalFailure = ingested === 0 && sampleErrors.length > 0;
       const summary = {
         source: 'ZETTI_REPO',
-        status: 'COMPLETED',
+        status: hasFatalFailure ? 'FAILED' : 'COMPLETED',
         processed,
         ingested,
         skipped,
+        errorMessage: sampleErrors.length > 0 ? sampleErrors.join(' | ') : null,
         finishedAt: new Date().toISOString()
       };
       this.lastSummary = summary;

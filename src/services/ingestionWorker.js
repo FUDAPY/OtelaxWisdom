@@ -113,23 +113,25 @@ class IngestionWorker {
 
       for (const item of vectorizedChunks) {
         const vectorString = Array.isArray(item.embedding) ? `[${item.embedding.join(',')}]` : null;
+        const articuloNum = String(item.articleNumber || '').slice(0, 50);
+        const tsvInput = `${titulo || ''} ${articuloNum} ${item.text || ''}`;
         const chunkInsertSql = `
           INSERT INTO chunks (
             normativa_id, articulo_numero, chunk_index, texto, embedding, search_tsv, metadata
           ) VALUES (
             $1, $2, $3, $4, $5::vector,
-            to_tsvector('spanish', coalesce($7, '') || ' ' || coalesce($2, '') || ' ' || coalesce($4, '')),
+            to_tsvector('spanish', $7::text),
             $6
           );
         `;
         await pgClient.query(chunkInsertSql, [
           normativaId,
-          String(item.articleNumber || '').slice(0, 50),
+          articuloNum,
           item.index,
           item.text,
           vectorString,
           JSON.stringify({ ...metadata, source: normalizedFuente, fuero: normalizedFuero }),
-          titulo
+          tsvInput
         ]);
       }
 
