@@ -40,11 +40,16 @@ router.get('/health/ai', requireAuth, async (req, res) => {
   return res.status(statusCode).json(health);
 });
 
-// Búsqueda RAG e Ingesta forense
+// Búsqueda RAG híbrida, Grafo real Neo4j e Ingesta
 router.post('/search', requireAuth, (req, res) => ragController.search(req, res));
 router.post('/ingest', requireAuth, (req, res) => ragController.ingest(req, res));
+router.get('/graph', requireAuth, (req, res) => ragController.getGraph(req, res));
 
-// Endpoint de prueba de chat directo con FreeLLMAPI (soporta 'auto' y 'auto:fast')
+// Sincronización de conocimiento jurídico y portales oficiales
+router.get('/sync/status', requireAuth, (req, res) => ragController.getSyncStatus(req, res));
+router.post('/sync/run', requireAuth, (req, res) => ragController.runSync(req, res));
+
+// Endpoint de chat directo con FreeLLMAPI (soporta 'auto' y 'auto:fast')
 router.post('/ai/chat', requireAuth, async (req, res) => {
   try {
     const { messages, model, temperature, maxTokens } = req.body || {};

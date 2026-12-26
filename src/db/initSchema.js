@@ -3,9 +3,10 @@ const { getSession } = require('../config/neo4j');
 const config = require('../config/env');
 
 const initPostgresSchema = async () => {
-  // Asegura extensiones de vectores e identificadores únicos
+  // Asegura extensiones de vectores, trigramas e identificadores únicos
   await query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp";`);
   await query(`CREATE EXTENSION IF NOT EXISTS vector;`);
+  await query(`CREATE EXTENSION IF NOT EXISTS pg_trgm;`);
 
   // Tabla de usuarios para autenticación y control de acceso
   await query(`
@@ -39,7 +40,14 @@ const initPostgresSchema = async () => {
     );
   `);
 
-  // Tabla de fragmentos vectorizados (artículos y considerandos)
+  // Migraciones no destructivas para metadatos jurídicos y sincronización incremental
+  await query(`ALTER TABLE normativas ADD COLUMN IF NOT EXISTS fuero VARCHAR(120) DEFAULT 'GENERAL';`);
+  await query(`ALTER TABLE normativas ADD COLUMN IF NOT EXISTS url_fuente TEXT;`);
+  await query(`ALTER TABLE normativas ADD COLUMN IF NOT EXISTS vigencia_detalle TEXT;`);
+  await query(`ALTER TABLE normativas ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64);`);
+  await query(`ALTER TABLE normativas ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();`);
+
+  // Tabla de fragmentos vectorizados e indexados para búsqueda híbrida (FTS + trigramas + vector)
   const vectorDim = config.ai.embeddingDimensions;
   await query(`
     CREATE TABLE IF NOT EXISTS chunks (
@@ -53,10 +61,29 @@ const initPostgresSchema = async () => {
       created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
     );
   `);
+  await query(`ALTER TABLE chunks ADD COLUMN IF NOT EXISTS search_tsv tsvector;`);
 
-  // Índices relacionales y vectoriales HNSW para búsqueda coseno
+  // Tabla de historial de sincronizaciones
+  await query(`
+    CREATE TABLE IF NOT EXISTS sync_runs (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      source VARCHAR(60) NOT NULL,
+      status VARCHAR(30) NOT NULL,
+      items_processed INTEGER DEFAULT 0,
+      items_ingested INTEGER DEFAULT 0,
+      items_skipped INTEGER DEFAULT 0,
+      error_message TEXT,
+      started_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+      finished_at TIMESTAMP WITH TIME ZONE
+    );
+  `);
+
+  // Índices relacionales, full-text, trigramas y vectoriales HNSW
   await query(`CREATE INDEX IF NOT EXISTS idx_normativas_identificador ON normativas(identificador);`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_normativas_fuero ON normativas(fuero);`);
   await query(`CREATE INDEX IF NOT EXISTS idx_chunks_normativa_id ON chunks(normativa_id);`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_chunks_search_tsv ON chunks USING GIN (search_tsv);`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_chunks_texto_trgm ON chunks USING GIN (texto gin_trgm_ops);`);
   await query(`
     CREATE INDEX IF NOT EXISTS idx_chunks_embedding_hnsw 
     ON chunks USING hnsw (embedding vector_cosine_ops)
@@ -67,10 +94,14 @@ const initPostgresSchema = async () => {
 const initNeo4jSchema = async () => {
   const session = getSession();
   try {
-    // Restricciones de unicidad para entidades normativas y artículos
     await session.run(`
       CREATE CONSTRAINT constraint_normativa_identificador IF NOT EXISTS
       FOR (n:Normativa) REQUIRE n.identificador IS UNIQUE
+    `);
+
+    await session.run(`
+      CREATE CONSTRAINT constraint_fuero_nombre IF NOT EXISTS
+      FOR (f:Fuero) REQUIRE f.nombre IS UNIQUE
     `);
 
     await session.run(`
@@ -78,7 +109,6 @@ const initNeo4jSchema = async () => {
       FOR (a:Articulo) REQUIRE a.uid IS UNIQUE
     `);
 
-    // Índices de búsqueda sobre tipo y estado de vigencia
     await session.run(`
       CREATE INDEX index_normativa_tipo_estado IF NOT EXISTS
       FOR (n:Normativa) ON (n.tipo, n.estado)
@@ -91,7 +121,11 @@ const initNeo4jSchema = async () => {
 const initializeSchemas = async () => {
   try {
     await initPostgresSchema();
-    await initNeo4jSchema();
+    try {
+      await initNeo4jSchema();
+    } catch (neoErr) {
+      console.warn('[OtelaxWisdom] Aviso inicializando esquema Neo4j:', neoErr.message);
+    }
     return { success: true, message: 'Esquemas de PostgreSQL y Neo4j inicializados correctamente.' };
   } catch (error) {
     throw new Error(`Fallo en inicialización de esquemas: ${error.message}`);

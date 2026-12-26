@@ -6,6 +6,7 @@ try {
 }
 const RateLimiter = require('./utils/rateLimiter');
 const config = require('../config/env');
+const ingestionWorker = require('../services/ingestionWorker');
 
 class CsjScraper {
   /**
@@ -164,29 +165,18 @@ class CsjScraper {
   }
 
   /**
-   * Envía la sentencia o acuerdo al pipeline de ingesta
-   * @param {Object} payload 
+   * Ingesta la sentencia o acuerdo directamente en el worker dual (Postgres + Neo4j)
+   * @param {Object} payload
    * @returns {Promise<boolean>}
    */
   async dispatchToIngest(payload) {
     try {
-      const response = await fetch(this.ingestEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error(`[CsjScraper] Fallo en POST /ingest (${response.status}): ${errorText}`);
-        return false;
-      }
-
-      const result = await response.json();
+      const result = await ingestionWorker.ingestDocument(payload);
+      if (result.skipped) return false;
       console.log(`[CsjScraper] Ingesta exitosa: ${payload.tipo} ${payload.numero}/${payload.anio} -> Chunks: ${result.totalChunks}`);
       return true;
     } catch (error) {
-      console.error(`[CsjScraper] Error de conexión con endpoint de ingesta: ${error.message}`);
+      console.error(`[CsjScraper] Error en ingesta in-process: ${error.message}`);
       return false;
     }
   }

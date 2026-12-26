@@ -6,6 +6,7 @@ const config = require('./config/env');
 const routes = require('./routes');
 const { initializeSchemas } = require('./db/initSchema');
 const { seedInitialAdmin } = require('./db/seedAdmin');
+const knowledgeSyncService = require('./services/knowledgeSyncService');
 const { pool } = require('./config/postgres');
 const { close: closeNeo4j } = require('./config/neo4j');
 const { requireAuth, parseCookies } = require('./middlewares/authMiddleware');
@@ -91,8 +92,10 @@ const startServer = async () => {
     server = app.listen(config.port, () => {
       console.log(`[OtelaxWisdom] Servidor escuchando en puerto ${config.port} (${config.env})`);
       console.log(`[OtelaxWisdom] Endpoint RAG activo en ${config.apiPrefix}/search`);
+      console.log(`[OtelaxWisdom] Endpoint Graph activo en ${config.apiPrefix}/graph`);
       console.log(`[OtelaxWisdom] Endpoint AI Health activo en /api/health/ai`);
       console.log(`[OtelaxWisdom] Interfaz Web activa en http://localhost:${config.port}/`);
+      knowledgeSyncService.startScheduler();
     });
   } catch (error) {
     console.error('[OtelaxWisdom] Error durante la inicialización:', error.message);
@@ -102,6 +105,7 @@ const startServer = async () => {
 
 const gracefulShutdown = async (signal) => {
   console.log(`[OtelaxWisdom] Señal ${signal} recibida. Cerrando recursos...`);
+  knowledgeSyncService.stopScheduler();
   if (server) {
     server.close(async () => {
       await pool.end();

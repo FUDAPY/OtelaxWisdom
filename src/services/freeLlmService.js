@@ -90,7 +90,8 @@ class FreeLlmService {
     messages,
     model = config.ai.freellmModel || 'auto',
     temperature = 0.3,
-    maxTokens = 1500
+    maxTokens = 1500,
+    timeoutMs = 20000
   }) {
     const targetUrl = `${config.ai.freellmBaseUrl}/chat/completions`;
 
@@ -109,26 +110,34 @@ class FreeLlmService {
       max_tokens: maxTokens
     };
 
-    const response = await fetch(targetUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload)
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Error en FreeLLMAPI chat/completions [${response.status}]: ${errorText}`);
+    try {
+      const response = await fetch(targetUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Error en FreeLLMAPI chat/completions [${response.status}]: ${errorText}`);
+      }
+
+      const data = await response.json();
+      const choice = data.choices?.[0];
+
+      return {
+        content: choice?.message?.content || '',
+        model: data.model || model,
+        usage: data.usage || null,
+        raw: data
+      };
+    } finally {
+      clearTimeout(timeoutId);
     }
-
-    const data = await response.json();
-    const choice = data.choices?.[0];
-
-    return {
-      content: choice?.message?.content || '',
-      model: data.model || model,
-      usage: data.usage || null,
-      raw: data
-    };
   }
 }
 

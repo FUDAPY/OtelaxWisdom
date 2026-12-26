@@ -6,6 +6,7 @@ try {
 }
 const RateLimiter = require('./utils/rateLimiter');
 const config = require('../config/env');
+const ingestionWorker = require('../services/ingestionWorker');
 
 class BacnScraper {
   /**
@@ -137,29 +138,18 @@ class BacnScraper {
   }
 
   /**
-   * Transmite el documento parseado al endpoint de ingesta
-   * @param {Object} payload 
+   * Ingesta el documento parseado directamente en el worker dual (Postgres + Neo4j)
+   * @param {Object} payload
    * @returns {Promise<boolean>}
    */
   async dispatchToIngest(payload) {
     try {
-      const response = await fetch(this.ingestEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error(`[BacnScraper] Fallo en POST /ingest (${response.status}): ${errorText}`);
-        return false;
-      }
-
-      const result = await response.json();
+      const result = await ingestionWorker.ingestDocument(payload);
+      if (result.skipped) return false;
       console.log(`[BacnScraper] Ingesta exitosa: ${payload.tipo} ${payload.numero}/${payload.anio} -> Chunks: ${result.totalChunks}`);
       return true;
     } catch (error) {
-      console.error(`[BacnScraper] Error de conexión con endpoint de ingesta: ${error.message}`);
+      console.error(`[BacnScraper] Error en ingesta in-process: ${error.message}`);
       return false;
     }
   }

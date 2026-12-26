@@ -39,5 +39,13 @@ module.exports = {
     embeddingModel: process.env.EMBEDDING_MODEL || 'nomic-embed-text',
     embeddingDimensions: 768,
     openaiApiKey: process.env.OPENAI_API_KEY || ''
+  },
+  sync: {
+    zettiRepoOwner: process.env.ZETTI_REPO_OWNER || 'FUDAPY',
+    zettiRepoName: process.env.ZETTI_REPO_NAME || 'LESGILACION_PARAGUAYA_ZETTI',
+    zettiRepoBranch: process.env.ZETTI_REPO_BRANCH || 'main',
+    githubToken: process.env.GITHUB_TOKEN || '',
+    autoSyncOnStart: process.env.AUTO_SYNC_ON_START !== 'false',
+    syncIntervalHours: parseInt(process.env.SYNC_INTERVAL_HOURS || '24', 10)
   }
 };
