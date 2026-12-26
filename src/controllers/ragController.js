@@ -3,6 +3,7 @@ const ragService = require('../services/ragService');
 const ingestionWorker = require('../services/ingestionWorker');
 const graphService = require('../services/graphService');
 const knowledgeSyncService = require('../services/knowledgeSyncService');
+const pdfIngestService = require('../services/pdfIngestService');
 
 class RagController {
   /**
@@ -119,6 +120,12 @@ class RagController {
         setImmediate(() => {
           knowledgeSyncService.enrichSummaryNormativas({ maxDocs: 40 }).catch((err) => {
             console.error('[RagController] Error en enrich_articles:', err.message);
+          });
+        });
+      } else if (normalizedTarget === 'doctrine_pdfs') {
+        setImmediate(() => {
+          knowledgeSyncService.syncDoctrinePdfs().catch((err) => {
+            console.error('[RagController] Error en doctrine_pdfs:', err.message);
           });
         });
       } else if (normalizedTarget === 'official') {
@@ -257,6 +264,36 @@ class RagController {
           texto: r.texto
         }))
       });
+    } catch (error) {
+      return res.status(500).json({ error: 'Internal Server Error', message: error.message });
+    }
+  }
+
+  /**
+   * Ingesta un PDF o HTML público oficial por URL
+   * POST /api/v1/ingest/url
+   */
+  async ingestUrl(req, res) {
+    try {
+      const { url, titulo, tipo, numero, anio, fuente, fuero, estado, identificador } = req.body || {};
+      if (!url || !/^https?:\/\//i.test(url)) {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'El campo "url" es obligatorio y debe iniciar con http:// o https://.'
+        });
+      }
+      const result = await pdfIngestService.ingestFromUrl({
+        url,
+        identificador,
+        titulo,
+        tipo,
+        numero,
+        anio,
+        fuente,
+        fuero,
+        estado
+      });
+      return res.status(201).json(result);
     } catch (error) {
       return res.status(500).json({ error: 'Internal Server Error', message: error.message });
     }

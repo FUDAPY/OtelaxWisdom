@@ -181,26 +181,23 @@ class IngestionWorker {
 
       for (const rel of relations) {
         if (!ALLOWED_REL_TYPES.has(rel.type)) continue;
+        // No sobrescribir destino.estado para evitar falsas derogaciones sobre normas vigentes o la Constitución
         const cypherRel = `
           MATCH (origen:Normativa { identificador: $origenId })
           MERGE (destino:Normativa { identificador: $targetId })
           ON CREATE SET destino.tipo = $targetTipo,
                         destino.numero = $targetNumero,
                         destino.titulo = $targetTipo + ' N° ' + $targetNumero,
-                        destino.estado = CASE WHEN $relType = 'DEROGA' THEN 'DEROGADA' ELSE 'DESCONOCIDO' END
+                        destino.estado = 'DESCONOCIDO'
           MERGE (origen)-[r:${rel.type}]->(destino)
           SET r.created_at = datetime()
-          FOREACH (_ IN CASE WHEN $relType = 'DEROGA' THEN [1] ELSE [] END |
-            SET destino.estado = 'DEROGADA'
-          )
         `;
 
         await neoSession.run(cypherRel, {
           origenId: identificador,
           targetId: rel.targetIdentifier,
           targetTipo: rel.targetTipo,
-          targetNumero: rel.targetNumero,
-          relType: rel.type
+          targetNumero: rel.targetNumero
         });
       }
     } catch (neoError) {

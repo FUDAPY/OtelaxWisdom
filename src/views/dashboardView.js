@@ -211,6 +211,9 @@ function renderDashboardView() {
         <button id="btn-sync-enrich" class="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
           Completar Artículos Íntegros (Oficiales)
         </button>
+        <button id="btn-sync-doctrine" class="rounded bg-violet-600 hover:bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+          Ingestar Doctrina y PDFs Oficiales
+        </button>
         <button id="btn-sync-official" class="rounded bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
           Actualizar Portales Oficiales
         </button>
@@ -609,6 +612,7 @@ function renderDashboardView() {
 
         document.getElementById('btn-sync-zetti').disabled = disableBtns;
         document.getElementById('btn-sync-enrich').disabled = disableBtns;
+        document.getElementById('btn-sync-doctrine').disabled = disableBtns;
         document.getElementById('btn-sync-official').disabled = disableBtns;
 
         if (st.isRunning) {
@@ -676,6 +680,7 @@ function renderDashboardView() {
 
     document.getElementById('btn-sync-zetti').addEventListener('click', () => triggerSync('zetti'));
     document.getElementById('btn-sync-enrich').addEventListener('click', () => triggerSync('enrich_articles'));
+    document.getElementById('btn-sync-doctrine').addEventListener('click', () => triggerSync('doctrine_pdfs'));
     document.getElementById('btn-sync-official').addEventListener('click', () => triggerSync('official'));
     refreshSyncStatus();
 

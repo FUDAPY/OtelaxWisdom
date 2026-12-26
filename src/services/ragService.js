@@ -390,10 +390,20 @@ class RagService {
       }
     } catch {}
 
-    const fused = this.computeRrfScores([exactRows, ftsRows, trgmRows, vectorRows], 60).slice(0, poolSize);
+    const fused = this.computeRrfScores([exactRows, ftsRows, trgmRows, vectorRows], 60);
+
+    // Impulso jerárquico: cuando la consulta menciona Constitución o constitucional, priorizar Constitución Nacional
+    if (/constituc/i.test(originalQuery)) {
+      for (const item of fused) {
+        if (item.tipo === 'CONSTITUCION' || /constituci[oó]n/i.test(item.titulo || '')) {
+          item.rrf_score *= 1.35;
+        }
+      }
+      fused.sort((a, b) => b.rrf_score - a.rrf_score);
+    }
 
     return {
-      candidates: fused,
+      candidates: fused.slice(0, poolSize),
       channelsUsed: {
         exact: exactRows.length,
         fts: ftsRows.length,
@@ -613,7 +623,8 @@ class RagService {
         citaA: []
       };
 
-      const estaDerogada = graphData.derogadaPor.length > 0 || graphData.estadoGrafo === 'DEROGADA' || match.estado_registro === 'DEROGADA';
+      // La fuente autoritativa de vigencia es PostgreSQL (frontmatter oficial); el grafo solo aporta contexto
+      const estaDerogada = match.tipo !== 'CONSTITUCION' && match.estado_registro === 'DEROGADA';
       const normalizedScore = Math.min(0.99, Math.max(0.25, (match.rrf_score / maxRrf) * 0.95));
 
       return {

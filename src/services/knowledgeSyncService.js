@@ -5,6 +5,7 @@ const ingestionWorker = require('./ingestionWorker');
 const BacnScraper = require('../scrapers/bacnScraper');
 const CsjScraper = require('../scrapers/csjScraper');
 const OfficialPortalsScraper = require('../scrapers/officialPortalsScraper');
+const pdfIngestService = require('./pdfIngestService');
 const RateLimiter = require('../scrapers/utils/rateLimiter');
 let cheerio;
 try {
@@ -115,8 +116,9 @@ class KnowledgeSyncService {
         while (cursor < mdFiles.length) {
           const item = mdFiles[cursor++];
           processed++;
+          const versionedHash = `v2_${item.sha}`;
 
-          if (existingHashByPath.get(item.path) === item.sha) {
+          if (existingHashByPath.get(item.path) === versionedHash) {
             skipped++;
             continue;
           }
@@ -138,7 +140,7 @@ class KnowledgeSyncService {
 
             const result = await ingestionWorker.ingestDocument({
               ...parsed,
-              contentHash: item.sha
+              contentHash: versionedHash
             });
 
             if (result.skipped) skipped++;
@@ -396,6 +398,22 @@ class KnowledgeSyncService {
       };
       this.lastSummary = summary;
       await this._finishSyncRun(runId, summary);
+      return summary;
+    } finally {
+      this.isRunning = false;
+      this.activeSource = null;
+    }
+  }
+
+  async syncDoctrinePdfs() {
+    if (this.isRunning) {
+      return { started: false, reason: 'already_running', activeSource: this.activeSource };
+    }
+    this.isRunning = true;
+    this.activeSource = 'DOCTRINE_PDFS';
+    try {
+      const summary = await pdfIngestService.syncDoctrineLibrary();
+      this.lastSummary = summary;
       return summary;
     } finally {
       this.isRunning = false;

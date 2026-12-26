@@ -131,3 +131,48 @@ test('RagService: verifyGroundedResponse valida citas reales y detecta alucinaci
   assert.ok(badCheck.normasNoVerificadas.some(n => n.includes('9999')));
   assert.ok(badCheck.articulosNoVerificados.some(a => a.includes('999')));
 });
+
+test('LegalNormalizer: derogación parcial de artículo se clasifica como MODIFICA y no DEROGA', () => {
+  const rels = legalNormalizer.extractLegalRelations(
+    'Derógase el Artículo 580 de la Ley N° 1337/1988 y modifícase el Artículo 582.',
+    'LEY_600_1995'
+  );
+  assert.ok(!rels.some(r => r.type === 'DEROGA' && r.targetIdentifier.startsWith('LEY_1337')), 'No debe marcar como DEROGA total una derogación parcial de artículo');
+  assert.ok(rels.some(r => r.type === 'MODIFICA' && r.targetIdentifier === 'LEY_1337_1988'));
+});
+
+test('LegalNormalizer: Constitución Nacional siempre VIGENTE y con breadcrumbs jerárquicos RAGFlow', () => {
+  const cnMd = `---
+titulo: "Constitución de la República del Paraguay (1992)"
+tipo: "CONSTITUCION NACIONAL"
+fuero: "SALA CONSTITUCIONAL"
+vigencia: "Vigente"
+estado_vigencia: "vigente"
+---
+
+TÍTULO II: DE LOS DERECHOS, DE LOS DEBERES Y DE LAS GARANTÍAS
+CAPÍTULO XII: DE LAS GARANTÍAS CONSTITUCIONALES
+
+Artículo 134.- Del amparo. Toda persona que por un acto u omisión...
+`;
+  const { parsed } = legalNormalizer.parseMarkdownDocument(cnMd, 'SALA CONSTITUCIONAL/Codigos/constitucion-nacional-1992-texto-integro.md');
+  assert.equal(parsed.tipo, 'CONSTITUCION');
+  assert.equal(parsed.estado, 'VIGENTE');
+
+  const chunks = legalNormalizer.extractArticles(parsed.rawText);
+  const art134 = chunks.find(c => c.articleNumber === 'Art. 134');
+  assert.ok(art134);
+  assert.match(art134.text, /TÍTULO II.*CAPÍTULO XII/i);
+});
+
+test('LegalNormalizer: vigencia con mención a artículo derogado NO marca la ley completa como DEROGADA', () => {
+  const md = `---
+titulo: "Ley N° 1337/1988"
+tipo: "CODIGO"
+vigencia: "Vigente (art. 580 derogado por Ley 600/1995)"
+---
+Texto.`;
+  const { parsed } = legalNormalizer.parseMarkdownDocument(md, 'CIVIL Y COMERCIAL/Codigos/ley-1337.md');
+  assert.notEqual(parsed.estado, 'DEROGADA');
+  assert.equal(parsed.estado, 'MODIFICADA');
+});

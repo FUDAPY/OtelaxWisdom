@@ -53,6 +53,7 @@ class LegalNormalizer {
    */
   _normalizeTipo(rawTipo, filePath = '') {
     const src = `${rawTipo || ''} ${filePath || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    if (src.includes('CONSTITUCION')) return 'CONSTITUCION';
     if (src.includes('ACUERDO Y SENTENCIA') || src.includes('SENTENCIA') || src.includes('JURISPRUDENCIA')) return 'SENTENCIA';
     if (src.includes('ACORDADA')) return 'ACORDADA';
     if (src.includes('CODIGO')) return 'CODIGO';
@@ -111,11 +112,21 @@ class LegalNormalizer {
     const anio = anioRaw ? parseInt(anioRaw, 10) : new Date().getFullYear();
 
     const vigenciaDetalle = frontmatter.vigencia || '';
-    const vigUpper = vigenciaDetalle.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    const vigUpper = vigenciaDetalle.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+    const estadoFront = (frontmatter.estado_vigencia || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+
     let estado = tipo === 'SENTENCIA' ? 'FIRME' : 'VIGENTE';
-    if (/\bDEROGAD[AO]\b/.test(vigUpper) && !vigUpper.includes('NO DEROGAD')) {
+    if (tipo === 'CONSTITUCION') {
+      estado = 'VIGENTE';
+    } else if (estadoFront === 'VIGENTE') {
+      estado = 'VIGENTE';
+    } else if (estadoFront === 'DEROGADA' || estadoFront === 'ABROGADA') {
       estado = 'DEROGADA';
-    } else if (vigUpper.includes('MODIFICAD') || vigUpper.includes('MODIFICAC') || vigUpper.includes('REFORM')) {
+    } else if (estadoFront === 'MODIFICADA') {
+      estado = 'MODIFICADA';
+    } else if (/^(?:DEROGAD[AO]|ABROGAD[AO])\b/.test(vigUpper)) {
+      estado = 'DEROGADA';
+    } else if (vigUpper.includes('MODIFICAD') || vigUpper.includes('MODIFICAC') || vigUpper.includes('REFORM') || vigUpper.includes('DEROGAD')) {
       estado = 'MODIFICADA';
     }
 
@@ -164,7 +175,42 @@ class LegalNormalizer {
   }
 
   /**
-   * Divide el texto legal en fragmentos por artículos mediante Regex;
+   * Construye el contexto jerárquico estilo RAGFlow "Laws" (Libro > Título > Capítulo > Sección)
+   * que precede a cada posición del texto legal.
+   */
+  _buildHierarchyAtOffset(text, targetIndex) {
+    const slice = text.slice(0, targetIndex);
+    const lines = slice.split('\n');
+    let libro = '';
+    let titulo = '';
+    let capitulo = '';
+    let seccion = '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/^#{1,4}\s+/, '').replace(/\*\*/g, '').trim();
+      if (!line || line.length > 140) continue;
+      if (/^LIBRO\s+(?:[IVXLC]+|\d+|PRIMERO|SEGUNDO|TERCERO|CUARTO|QUINTO)/i.test(line)) {
+        libro = line;
+        titulo = '';
+        capitulo = '';
+        seccion = '';
+      } else if (/^T[IÍ]TULO\s+(?:[IVXLC]+|\d+|PRELIMINAR|PRIMERO|SEGUNDO|TERCERO|CUARTO|QUINTO)/i.test(line)) {
+        titulo = line;
+        capitulo = '';
+        seccion = '';
+      } else if (/^CAP[IÍ]TULO\s+(?:[IVXLC]+|\d+)/i.test(line)) {
+        capitulo = line;
+        seccion = '';
+      } else if (/^SECCI[OÓ]N\s+(?:[IVXLC]+|\d+)/i.test(line)) {
+        seccion = line;
+      }
+    }
+
+    return [libro, titulo, capitulo, seccion].filter(Boolean).join(' > ');
+  }
+
+  /**
+   * Divide el texto legal en fragmentos por artículos mediante Regex (plantilla jerárquica "Laws");
    * si no hay artículos y el texto es extenso, segmenta por encabezados Markdown y párrafos.
    * @param {string} rawText
    * @returns {Array<{ articleNumber: string, text: string, index: number }>}
@@ -179,7 +225,7 @@ class LegalNormalizer {
 
     while ((match = articleRegex.exec(text)) !== null) {
       matches.push({
-        articleNumber: `Art. ${match[1].replace(/[.:]/g, '').trim()}`,
+        articleNumber: `Art. ${match[1].replace(/[.:-]+$/g, '').replace(/[.:]/g, '').trim()}`,
         startIndex: match.index
       });
     }
@@ -205,9 +251,14 @@ class LegalNormalizer {
     for (let i = 0; i < matches.length; i++) {
       const current = matches[i];
       const next = matches[i + 1];
-      const chunkText = next
+      const rawChunkText = next
         ? text.substring(current.startIndex, next.startIndex).trim()
         : text.substring(current.startIndex).trim();
+
+      const hierarchy = this._buildHierarchyAtOffset(text, current.startIndex);
+      const chunkText = hierarchy && !rawChunkText.startsWith(`[${hierarchy}]`)
+        ? `[${hierarchy}]\n${rawChunkText}`
+        : rawChunkText;
 
       if (chunkText.length <= 3200) {
         chunks.push({
@@ -305,11 +356,15 @@ class LegalNormalizer {
 
     const src = String(text || '');
 
-    // Patrón: Derogación expresa de leyes o decretos
-    const derogaRegex = /(?:der[oó]g(?:ase|anse|a|an)?|queda[n]?\s+derogad[ao]s?)\s+(?:la\s+)?(Ley|Decreto|Acuerdo)?\s*(?:N[°º.]?\s*)?(\d+)(?:\/(\d{2,4}))?/gi;
+    // Patrón: Derogación expresa (si afecta solo a un artículo/inciso/numeral, clasificar como MODIFICA)
+    const derogaRegex = /(?:der[oó]g(?:ase|anse|a|an)?|queda[n]?\s+derogad[ao]s?)\s+((?:el|los|la|las)\s+(?:art[ií]culos?|arts?\.?|incisos?|numerales?)\s+[^.\n;]{0,60}?\bde\s+la\s+|la\s+)?(Ley|Decreto|Acuerdo|Constituci[oó]n)?\s*(?:N[°º.]?\s*)?(\d+)(?:\/(\d{2,4}))?/gi;
     let match;
     while ((match = derogaRegex.exec(src)) !== null) {
-      addRel('DEROGA', (match[1] || 'LEY').toUpperCase(), match[2], match[3]);
+      const qualifier = (match[1] || '').toLowerCase();
+      const targetTipo = (match[2] || 'LEY').toUpperCase();
+      if (targetTipo.startsWith('CONSTITUCI')) continue;
+      const isPartialRepeal = /(?:art[ií]culo|art\.|inciso|numeral)/i.test(qualifier);
+      addRel(isPartialRepeal ? 'MODIFICA' : 'DEROGA', targetTipo, match[3], match[4]);
     }
 
     // Patrón: Modificación de normativas o artículos

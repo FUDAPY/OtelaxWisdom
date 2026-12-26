@@ -43,6 +43,7 @@ router.get('/health/ai', requireAuth, async (req, res) => {
 // Búsqueda RAG híbrida, Grafo real Neo4j, Explorador de Artículos e Ingesta
 router.post('/search', requireAuth, (req, res) => ragController.search(req, res));
 router.post('/ingest', requireAuth, (req, res) => ragController.ingest(req, res));
+router.post('/ingest/url', requireAuth, (req, res) => ragController.ingestUrl(req, res));
 router.get('/graph', requireAuth, (req, res) => ragController.getGraph(req, res));
 router.get('/normativas', requireAuth, (req, res) => ragController.listNormativas(req, res));
 router.get('/normativas/:identificador/articulos', requireAuth, (req, res) => ragController.getNormativaArticulos(req, res));
