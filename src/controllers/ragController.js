@@ -110,7 +110,13 @@ class RagController {
       }
 
       const normalizedTarget = String(target || 'zetti').toLowerCase().trim();
-      if (normalizedTarget === 'zetti') {
+      if (normalizedTarget === 'all') {
+        setImmediate(() => {
+          knowledgeSyncService.syncAll().catch((err) => {
+            console.error('[RagController] Error en sync all:', err.message);
+          });
+        });
+      } else if (normalizedTarget === 'zetti') {
         setImmediate(() => {
           knowledgeSyncService.syncZettiRepository().catch((err) => {
             console.error('[RagController] Error en sync zetti:', err.message);

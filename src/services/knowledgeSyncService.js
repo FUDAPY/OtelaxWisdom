@@ -451,26 +451,43 @@ class KnowledgeSyncService {
     };
   }
 
+  async syncAll() {
+    if (this.isRunning) {
+      return { started: false, reason: 'already_running', activeSource: this.activeSource };
+    }
+    const results = [];
+    results.push(await this.syncZettiRepository());
+    results.push(await this.syncDoctrinePdfs());
+    results.push(await this.enrichSummaryNormativas({ maxDocs: 60 }));
+    results.push(await this.syncOfficialPortals());
+    this.lastSummary = { source: 'SYNC_ALL', status: 'COMPLETED', results, finishedAt: new Date().toISOString() };
+    return this.lastSummary;
+  }
+
   startScheduler() {
     if (!config.sync.autoSyncOnStart || config.env === 'test') {
       return;
     }
 
-    // Ejecución inicial no bloqueante 5s tras levantar el servidor
-    this._startupTimer = setTimeout(() => {
-      this.syncZettiRepository().catch((err) => {
+    // Ejecución inicial completa no bloqueante 5s tras levantar el servidor
+    this._startupTimer = setTimeout(async () => {
+      try {
+        await this.syncZettiRepository();
+        await this.syncDoctrinePdfs();
+        await this.enrichSummaryNormativas({ maxDocs: 60 });
+      } catch (err) {
         console.error('[KnowledgeSync] Fallo en sincronización inicial:', err.message);
-      });
+      }
     }, 5000);
 
     const intervalMs = Math.max(1, config.sync.syncIntervalHours) * 3600 * 1000;
-    this._intervalHandle = setInterval(async () => {
-      await this.syncZettiRepository();
-      await this.enrichSummaryNormativas({ maxDocs: 20 });
-      await this.syncOfficialPortals();
+    this._intervalHandle = setInterval(() => {
+      this.syncAll().catch((err) => {
+        console.error('[KnowledgeSync] Fallo en ciclo programado syncAll:', err.message);
+      });
     }, intervalMs);
 
-    console.log(`[KnowledgeSync] Scheduler activo: sync inicial en 5s y ciclo cada ${config.sync.syncIntervalHours}h.`);
+    console.log(`[KnowledgeSync] Scheduler activo: sync inicial completa en 5s y ciclo cada ${config.sync.syncIntervalHours}h.`);
   }
 
   stopScheduler() {

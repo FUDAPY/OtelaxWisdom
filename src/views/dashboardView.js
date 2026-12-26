@@ -205,22 +205,47 @@ function renderDashboardView() {
       </div>
 
       <div class="flex flex-wrap gap-2 mb-3">
-        <button id="btn-sync-zetti" class="rounded bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">
-          Sincronizar Legislación Zetti (215+ .md)
+        <button id="btn-sync-all" class="rounded bg-amber-400 hover:bg-amber-300 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-50">
+          Sincronizar TODO (Completo)
+        </button>
+        <button id="btn-sync-zetti" class="rounded bg-amber-600/80 hover:bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+          Legislación Zetti (215+ .md)
         </button>
         <button id="btn-sync-enrich" class="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
-          Completar Artículos Íntegros (Oficiales)
+          Completar Artículos Íntegros
         </button>
         <button id="btn-sync-doctrine" class="rounded bg-violet-600 hover:bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
-          Ingestar Doctrina y PDFs Oficiales
+          Doctrina y PDFs Oficiales
         </button>
         <button id="btn-sync-official" class="rounded bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
-          Actualizar Portales Oficiales
+          Portales Oficiales
         </button>
         <button id="btn-refresh-sync" class="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs text-slate-200">
           Refrescar
         </button>
       </div>
+
+      <!-- Ingesta manual de PDF o Ley oficial por URL -->
+      <form id="url-ingest-form" class="mb-3 rounded-lg border border-slate-800 bg-slate-950 p-2.5 space-y-2 text-[11px]">
+        <div class="font-semibold text-slate-300">Agregar PDF o Ley Oficial por URL</div>
+        <div class="flex flex-wrap gap-2">
+          <input id="ingest-url-input" type="url" required placeholder="https://www.bacn.gov.py/... o archivo.pdf" class="flex-1 min-w-[200px] rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none" />
+          <input id="ingest-title-input" type="text" placeholder="Título (opcional)" class="w-40 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none" />
+          <select id="ingest-fuero-input" class="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-200 focus:border-amber-400 focus:outline-none">
+            <option value="SALA CONSTITUCIONAL">Constitucional</option>
+            <option value="CONTENCIOSO ADMINISTRATIVO">Administrativo</option>
+            <option value="CIVIL Y COMERCIAL">Civil y Comercial</option>
+            <option value="PENAL">Penal</option>
+            <option value="LABORAL">Laboral</option>
+            <option value="NIÑEZ Y ADOLESCENCIA">Niñez</option>
+            <option value="ELECTORAL">Electoral</option>
+            <option value="GENERAL">General</option>
+          </select>
+          <button id="btn-ingest-url" type="submit" class="rounded bg-amber-500 hover:bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50">
+            Ingestar URL
+          </button>
+        </div>
+      </form>
 
       <div class="overflow-y-auto flex-1 space-y-3 pr-1">
         <div>
@@ -610,6 +635,7 @@ function renderDashboardView() {
         const syncBtnLabel = document.getElementById('sync-btn-label');
         const disableBtns = Boolean(st.isRunning);
 
+        document.getElementById('btn-sync-all').disabled = disableBtns;
         document.getElementById('btn-sync-zetti').disabled = disableBtns;
         document.getElementById('btn-sync-enrich').disabled = disableBtns;
         document.getElementById('btn-sync-doctrine').disabled = disableBtns;
@@ -678,10 +704,46 @@ function renderDashboardView() {
       }
     }
 
+    document.getElementById('btn-sync-all').addEventListener('click', () => triggerSync('all'));
     document.getElementById('btn-sync-zetti').addEventListener('click', () => triggerSync('zetti'));
     document.getElementById('btn-sync-enrich').addEventListener('click', () => triggerSync('enrich_articles'));
     document.getElementById('btn-sync-doctrine').addEventListener('click', () => triggerSync('doctrine_pdfs'));
     document.getElementById('btn-sync-official').addEventListener('click', () => triggerSync('official'));
+
+    document.getElementById('url-ingest-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const urlVal = document.getElementById('ingest-url-input').value.trim();
+      const titleVal = document.getElementById('ingest-title-input').value.trim();
+      const fueroVal = document.getElementById('ingest-fuero-input').value;
+      const btn = document.getElementById('btn-ingest-url');
+      if (!urlVal) return;
+
+      btn.disabled = true;
+      syncFeedback.className = 'mb-3 p-2 rounded text-xs bg-sky-950 text-sky-200 border border-sky-800';
+      syncFeedback.textContent = 'Descargando e indexando ' + urlVal + '...';
+      syncFeedback.classList.remove('hidden');
+
+      try {
+        const res = await fetch('/api/v1/ingest/url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: urlVal, titulo: titleVal || undefined, fuero: fueroVal })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Error ingestando URL');
+        syncFeedback.className = 'mb-3 p-2 rounded text-xs bg-emerald-950 text-emerald-300 border border-emerald-800';
+        syncFeedback.textContent = 'Ingestado: ' + (data.identificador || urlVal) + ' (' + (data.totalChunks || 0) + ' artículos/chunks).';
+        document.getElementById('ingest-url-input').value = '';
+        document.getElementById('ingest-title-input').value = '';
+        await refreshSyncStatus();
+        await loadGraph();
+      } catch (err) {
+        syncFeedback.className = 'mb-3 p-2 rounded text-xs bg-rose-950 text-rose-200 border border-rose-800';
+        syncFeedback.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
     refreshSyncStatus();
 
     // 7. Búsqueda RAG Híbrida + Auditor Anti-Alucinaciones

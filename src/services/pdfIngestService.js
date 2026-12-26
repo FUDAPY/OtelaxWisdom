@@ -28,6 +28,17 @@ const OFFICIAL_DOCTRINE_CATALOG = [
     url: 'https://www.oas.org/juridico/spanish/mesicic2_pry_anexo3.pdf'
   },
   {
+    identificador: 'DOCTRINA_COMENTARIO_CONSTITUCION_T1',
+    tipo: 'DOCTRINA',
+    numero: 'T1',
+    anio: 2019,
+    titulo: 'Comentario a la Constitución — Tomo I (Emilio Camacho y Luis Lezcano Claude)',
+    fuente: 'Biblioteca Virtual PJ',
+    fuero: 'SALA CONSTITUCIONAL',
+    estado: 'VIGENTE',
+    url: 'https://www.pj.gov.py/ebook/libros_files/Comentario_a_la%20Constitucion_%20Tomo_I.pdf'
+  },
+  {
     identificador: 'DOCTRINA_COMENTARIO_CONSTITUCION_T2',
     tipo: 'DOCTRINA',
     numero: 'T2',
@@ -37,6 +48,17 @@ const OFFICIAL_DOCTRINE_CATALOG = [
     fuero: 'SALA CONSTITUCIONAL',
     estado: 'VIGENTE',
     url: 'https://www.pj.gov.py/ebook/libros_files/Comentario_a_la%20Constitucion_%20Tomo_II.pdf'
+  },
+  {
+    identificador: 'DOCTRINA_DERECHO_PROCESAL_CONSTITUCIONAL',
+    tipo: 'DOCTRINA',
+    numero: 'DPC',
+    anio: 2011,
+    titulo: 'Derecho Procesal Constitucional (Garantías: Amparo, Hábeas Corpus, Inconstitucionalidad)',
+    fuente: 'Doctrina Procesal Constitucional',
+    fuero: 'SALA CONSTITUCIONAL',
+    estado: 'VIGENTE',
+    url: 'https://borisbarriosgonzalez.files.wordpress.com/2011/08/derecho-procesal-constitucional-boris-barrios-gonzalez.pdf'
   },
   {
     identificador: 'DOCTRINA_CONTROL_CONSTITUCIONALIDAD_STF',
