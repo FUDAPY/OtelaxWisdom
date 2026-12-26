@@ -5,8 +5,25 @@ const ingestionWorker = require('./ingestionWorker');
 const BacnScraper = require('../scrapers/bacnScraper');
 const CsjScraper = require('../scrapers/csjScraper');
 const OfficialPortalsScraper = require('../scrapers/officialPortalsScraper');
+const RateLimiter = require('../scrapers/utils/rateLimiter');
+let cheerio;
+try {
+  cheerio = require('cheerio');
+} catch {
+  cheerio = null;
+}
 
 const ALL_OFFICIAL_SOURCES = ['BACN', 'CSJ', ...OfficialPortalsScraper.PORTAL_KEYS];
+const ALLOWED_OFFICIAL_HOSTS = [
+  'bacn.gov.py',
+  'pj.gov.py',
+  'csj.gov.py',
+  'gacetaoficial.gov.py',
+  'mtess.gov.py',
+  'tsje.gov.py',
+  'bcp.gov.py',
+  'seprelad.gov.py'
+];
 
 class KnowledgeSyncService {
   constructor() {
@@ -223,6 +240,169 @@ class KnowledgeSyncService {
     }
   }
 
+  _isAllowedOfficialUrl(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+      const host = u.hostname.toLowerCase();
+      return ALLOWED_OFFICIAL_HOSTS.some(allowed => host === allowed || host.endsWith(`.${allowed}`));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Enriquece normativas que solo tienen resumen (< 3 chunks "Art.%") descargando
+   * su texto íntegro artículo por artículo desde su `url_fuente` oficial.
+   */
+  async enrichSummaryNormativas({ maxDocs = 30 } = {}) {
+    if (this.isRunning) {
+      return { started: false, reason: 'already_running', activeSource: this.activeSource };
+    }
+    this.isRunning = true;
+    this.activeSource = 'ENRICH_ARTICLES';
+    const runId = await this._createSyncRun('ENRICH_ARTICLES');
+    const limiter = new RateLimiter({ minDelayMs: 1200, maxRetries: 2 });
+
+    let processed = 0;
+    let ingested = 0;
+    let skipped = 0;
+    const sampleErrors = [];
+
+    try {
+      if (!cheerio) {
+        throw new Error('cheerio no está disponible para extraer texto HTML oficial.');
+      }
+
+      const candidatesRes = await query(
+        `
+        SELECT n.id, n.identificador, n.tipo, n.numero, n.anio, n.titulo, n.fuente,
+               COALESCE(n.fuero, 'GENERAL') AS fuero, n.url_fuente, n.vigencia_detalle,
+               n.fecha_promulgacion, n.estado, n.texto_completo, n.metadata
+        FROM normativas n
+        WHERE n.url_fuente IS NOT NULL AND n.url_fuente <> ''
+          AND n.tipo IN ('LEY', 'CODIGO', 'DECRETO', 'ACORDADA', 'RESOLUCION')
+          AND (
+            SELECT COUNT(*) FROM chunks c
+            WHERE c.normativa_id = n.id AND c.articulo_numero ILIKE 'Art.%'
+          ) < 3
+        ORDER BY n.updated_at ASC
+        LIMIT $1;
+        `,
+        [Math.min(Math.max(parseInt(maxDocs, 10) || 30, 1), 100)]
+      );
+
+      for (const row of candidatesRes.rows) {
+        processed++;
+        if (!this._isAllowedOfficialUrl(row.url_fuente)) {
+          skipped++;
+          continue;
+        }
+
+        try {
+          const html = await limiter.execute(async () => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 12000);
+            try {
+              const res = await fetch(row.url_fuente, {
+                headers: {
+                  'User-Agent': 'OtelaxWisdom-Bot/1.0 (+https://github.com/FUDAPY/OtelaxWisdom)',
+                  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                  'Accept-Language': 'es-PY,es;q=0.9'
+                },
+                signal: controller.signal
+              });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              return await res.text();
+            } finally {
+              clearTimeout(timer);
+            }
+          });
+
+          const $ = cheerio.load(html);
+          $('script, style, nav, footer, header, aside, .no-print, .sidebar, .menu').remove();
+          const container = $('.cuerpo-ley, .document-content, #contenido-ley, .panel-body, main, article, #content, body').first();
+          const fetchedText = container.text().replace(/\r\n/g, '\n').replace(/[ \t\u00a0]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+
+          const extracted = legalNormalizer.extractArticles(fetchedText);
+          const formalArticles = extracted.filter(c => /^Art\./i.test(c.articleNumber));
+
+          if (formalArticles.length < 3) {
+            skipped++;
+            continue;
+          }
+
+          const baseText = (row.texto_completo || '').split('\n\n## Texto Íntegro Oficial\n\n')[0].trim();
+          const mergedText = baseText
+            ? `${baseText}\n\n## Texto Íntegro Oficial\n\n${fetchedText}`
+            : fetchedText;
+
+          const newHash = `enriched_${formalArticles.length}_${mergedText.length}`;
+          const existingMeta = typeof row.metadata === 'object' && row.metadata ? row.metadata : {};
+
+          await ingestionWorker.ingestDocument({
+            identificador: row.identificador,
+            tipo: row.tipo,
+            numero: row.numero,
+            anio: row.anio,
+            titulo: row.titulo,
+            fuente: row.fuente,
+            fuero: row.fuero,
+            urlFuente: row.url_fuente,
+            vigenciaDetalle: row.vigencia_detalle,
+            contentHash: newHash,
+            fechaPromulgacion: row.fecha_promulgacion,
+            estado: row.estado,
+            rawText: mergedText,
+            metadata: {
+              ...existingMeta,
+              enrichedFromOfficial: true,
+              enrichedArticlesCount: formalArticles.length,
+              enrichedAt: new Date().toISOString()
+            }
+          });
+
+          ingested++;
+          console.log(`[KnowledgeSync] Enriquecida ${row.identificador} con ${formalArticles.length} artículos oficiales.`);
+        } catch (docErr) {
+          skipped++;
+          if (sampleErrors.length < 3) {
+            sampleErrors.push(`${row.identificador}: ${docErr.message}`);
+          }
+          console.warn(`[KnowledgeSync] No se pudo enriquecer ${row.identificador}: ${docErr.message}`);
+        }
+      }
+
+      const summary = {
+        source: 'ENRICH_ARTICLES',
+        status: ingested === 0 && sampleErrors.length > 0 ? 'PARTIAL' : 'COMPLETED',
+        processed,
+        ingested,
+        skipped,
+        errorMessage: sampleErrors.length > 0 ? sampleErrors.join(' | ') : null,
+        finishedAt: new Date().toISOString()
+      };
+      this.lastSummary = summary;
+      await this._finishSyncRun(runId, summary);
+      return summary;
+    } catch (err) {
+      const summary = {
+        source: 'ENRICH_ARTICLES',
+        status: 'FAILED',
+        processed,
+        ingested,
+        skipped,
+        errorMessage: err.message
+      };
+      this.lastSummary = summary;
+      await this._finishSyncRun(runId, summary);
+      return summary;
+    } finally {
+      this.isRunning = false;
+      this.activeSource = null;
+    }
+  }
+
   async getSyncStatus() {
     const [totalsRes, byFueroRes, byFuenteRes, runsRes] = await Promise.all([
       query(`
@@ -268,6 +448,7 @@ class KnowledgeSyncService {
     const intervalMs = Math.max(1, config.sync.syncIntervalHours) * 3600 * 1000;
     this._intervalHandle = setInterval(async () => {
       await this.syncZettiRepository();
+      await this.enrichSummaryNormativas({ maxDocs: 20 });
       await this.syncOfficialPortals();
     }, intervalMs);
 

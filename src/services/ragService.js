@@ -37,6 +37,130 @@ class RagService {
   }
 
   /**
+   * Auditor determinista anti-alucinaciones: verifica que todas las citas [k],
+   * números de leyes/decretos/acordadas y números de artículos mencionados en la respuesta
+   * existan literalmente en los fragmentos recuperados.
+   * @param {string} answerText
+   * @param {Array<Object>} structuredResults
+   * @returns {{ verificado: boolean, estado: string, citasInvalidas: number[], normasNoVerificadas: string[], articulosNoVerificados: string[] }}
+   */
+  verifyGroundedResponse(answerText, structuredResults = []) {
+    const text = String(answerText || '');
+    const results = Array.isArray(structuredResults) ? structuredResults : [];
+
+    // Construye el corpus verificable a partir de los fragmentos recuperados
+    const corpus = results.map(r => [
+      r.normativa?.identificador || '',
+      r.normativa?.tipo || '',
+      r.normativa?.numero || '',
+      r.normativa?.anio || '',
+      r.normativa?.titulo || '',
+      r.normativa?.vigenciaDetalle || '',
+      r.articulo || '',
+      r.texto || ''
+    ].join(' ')).join(' \n ');
+
+    // 1. Verificar índices de citas entre corchetes [1], [2]...
+    const citasInvalidasSet = new Set();
+    const bracketRegex = /\[(\d+)\]/g;
+    let m;
+    while ((m = bracketRegex.exec(text)) !== null) {
+      const idx = parseInt(m[1], 10);
+      if (idx < 1 || idx > results.length) {
+        citasInvalidasSet.add(idx);
+      }
+    }
+
+    // 2. Extraer números de normas/leyes/decretos/acordadas/sentencias presentes en el corpus
+    const corpusNormNumbers = new Set();
+    const normNumInCorpusRegex = /(?:Ley|Decreto|Acordada|Resoluci[oó]n|Acuerdo(?:\s+y\s+Sentencia)?|A\.?\s*I\.?|S\.?\s*D\.?)\s*(?:N[°º.]?\s*)?(\d+(?:\.\d+)?)/gi;
+    while ((m = normNumInCorpusRegex.exec(corpus)) !== null) {
+      corpusNormNumbers.add(m[1].replace(/\./g, ''));
+    }
+    for (const r of results) {
+      if (r.normativa?.numero) {
+        corpusNormNumbers.add(String(r.normativa.numero).replace(/\./g, ''));
+      }
+    }
+
+    const normasNoVerificadasSet = new Set();
+    const normMentionRegex = /\b(Ley|Decreto|Acordada|Resoluci[oó]n|Acuerdo\s+y\s+Sentencia)\s*(?:N[°º.]?\s*)?(\d+(?:\.\d+)?)/gi;
+    while ((m = normMentionRegex.exec(text)) !== null) {
+      const rawNum = m[2].replace(/\./g, '');
+      // Ignorar años sueltos de 4 dígitos si por regex coincidiera
+      if (!corpusNormNumbers.has(rawNum)) {
+        normasNoVerificadasSet.add(`${m[1]} N° ${m[2]}`);
+      }
+    }
+
+    // 3. Extraer números de artículos presentes en el corpus
+    const corpusArtNumbers = new Set();
+    const artInCorpusRegex = /(?:Art[ií]culos?|Arts?\.?)\s*(\d+[a-zA-Z]?)/gi;
+    while ((m = artInCorpusRegex.exec(corpus)) !== null) {
+      corpusArtNumbers.add(m[1].toLowerCase());
+    }
+    // Capturar rangos simples en corpus (ej: "1–5" o "1-5" o "arts. 715, 725 y 782")
+    const artListRegex = /arts?\.?\s*(\d+)(?:\s*,\s*(\d+))*(?:\s+y\s+(\d+))?/gi;
+    while ((m = artListRegex.exec(corpus)) !== null) {
+      const fullSlice = m[0];
+      const innerNums = fullSlice.match(/\d+/g) || [];
+      for (const n of innerNums) corpusArtNumbers.add(n.toLowerCase());
+    }
+
+    const articulosNoVerificadosSet = new Set();
+    const artMentionRegex = /\b(?:Art[ií]culo|Art\.)\s*(\d+[a-zA-Z]?)\b/gi;
+    while ((m = artMentionRegex.exec(text)) !== null) {
+      const artNum = m[1].toLowerCase();
+      if (!corpusArtNumbers.has(artNum)) {
+        articulosNoVerificadosSet.add(`Art. ${m[1]}`);
+      }
+    }
+
+    const citasInvalidas = Array.from(citasInvalidasSet).sort((a, b) => a - b);
+    const normasNoVerificadas = Array.from(normasNoVerificadasSet);
+    const articulosNoVerificados = Array.from(articulosNoVerificadosSet);
+    const verificado =
+      citasInvalidas.length === 0 &&
+      normasNoVerificadas.length === 0 &&
+      articulosNoVerificados.length === 0;
+
+    return {
+      verificado,
+      estado: verificado ? 'VERIFICADO' : 'CON_OBSERVACIONES',
+      citasInvalidas,
+      normasNoVerificadas,
+      articulosNoVerificados
+    };
+  }
+
+  /**
+   * Limita la cantidad de fragmentos de una misma normativa cuando hay otras relevantes
+   */
+  _applyDiversityCap(candidates, limit, maxPerNorm = 2) {
+    const selected = [];
+    const overflow = [];
+    const counts = new Map();
+
+    for (const item of candidates) {
+      if (selected.length >= limit) break;
+      const normKey = item.identificador || item.normativa_id;
+      const count = counts.get(normKey) || 0;
+      if (count < maxPerNorm) {
+        selected.push(item);
+        counts.set(normKey, count + 1);
+      } else {
+        overflow.push(item);
+      }
+    }
+
+    for (const item of overflow) {
+      if (selected.length >= limit) break;
+      selected.push(item);
+    }
+    return selected;
+  }
+
+  /**
    * Etapa 1 (NVIDIA RAG): Query Rewrite / expansión jurídica vía FreeLLMAPI (auto:fast, timeout 4s)
    */
   async rewriteQuery(queryText) {
@@ -49,7 +173,7 @@ class RagService {
         messages: [
           {
             role: 'system',
-            content: 'Eres un experto en derecho paraguayo. Reescribe la consulta del usuario en una cadena breve de términos jurídicos clave, sinónimos legales y números de ley/artículo relevantes en español (máximo 18 palabras, sin explicaciones, sin comillas).'
+            content: 'Eres un experto en derecho paraguayo. Reescribe la consulta del usuario en una cadena breve de términos jurídicos clave, sinónimos legales y números de ley/artículo relevantes mencionados en la consulta (máximo 18 palabras, sin explicaciones, sin comillas).'
           },
           { role: 'user', content: queryText }
         ]
@@ -62,12 +186,65 @@ class RagService {
   }
 
   /**
-   * Etapa 2 (NVIDIA RAG): Recuperación híbrida (FTS español + Trigramas/Exacto + Vector opcional) + RRF
+   * Etapa 2 (NVIDIA RAG): Recuperación híbrida (Exacto Art/Ley + FTS español + Trigramas + Vector opcional) + RRF
    */
-  async hybridRetrieve({ originalQuery, rewrittenQuery, fuero = '', poolSize = 15 }) {
+  async hybridRetrieve({ originalQuery, rewrittenQuery, fuero = '', poolSize = 20 }) {
     const cleanFuero = String(fuero || '').trim().toUpperCase();
     const fueroFilterSql = cleanFuero ? `AND UPPER(COALESCE(n.fuero, 'GENERAL')) = $3` : '';
     const expandedSearch = `${originalQuery} ${rewrittenQuery}`.trim();
+
+    // 2.0 Canal de coincidencia exacta para números explícitos de artículo o ley
+    let exactRows = [];
+    try {
+      const artMatch = originalQuery.match(/\b(?:art[ií]culo|art\.?)\s*(\d+[a-zA-Z]?)\b/i);
+      const lawMatch = originalQuery.match(/\b(?:ley|decreto|acordada)\s*(?:n[°º.]?\s*)?(\d+)\b/i);
+      const conditions = [];
+      const params = [];
+      if (artMatch) {
+        params.push(`%${artMatch[1]}%`);
+        conditions.push(`(c.articulo_numero ILIKE $${params.length} OR c.texto ILIKE $${params.length})`);
+      }
+      if (lawMatch) {
+        params.push(lawMatch[1]);
+        conditions.push(`n.numero = $${params.length}`);
+      }
+      if (conditions.length > 0) {
+        params.push(poolSize);
+        let fueroCond = '';
+        if (cleanFuero) {
+          params.push(cleanFuero);
+          fueroCond = `AND UPPER(COALESCE(n.fuero, 'GENERAL')) = $${params.length}`;
+        }
+        const exactSql = `
+          SELECT
+            c.id AS chunk_id,
+            c.articulo_numero,
+            c.texto,
+            1.0 AS raw_score,
+            n.id AS normativa_id,
+            n.identificador,
+            n.tipo,
+            n.numero,
+            n.anio,
+            n.titulo,
+            n.fuente,
+            COALESCE(n.fuero, 'GENERAL') AS fuero,
+            n.url_fuente,
+            n.vigencia_detalle,
+            n.estado AS estado_registro
+          FROM chunks c
+          JOIN normativas n ON c.normativa_id = n.id
+          WHERE (${conditions.join(' AND ')})
+          ${fueroCond}
+          ORDER BY CASE WHEN c.articulo_numero ILIKE 'Art.%' THEN 0 ELSE 1 END, c.chunk_index ASC
+          LIMIT $${cleanFuero ? params.length - 1 : params.length};
+        `;
+        const exactRes = await query(exactSql, params);
+        exactRows = exactRes.rows;
+      }
+    } catch (exactErr) {
+      console.warn('[RagService] Aviso en exact-match:', exactErr.message);
+    }
 
     // 2A. Sparse Full-Text Search (BM25-like ts_rank_cd en español)
     let ftsRows = [];
@@ -100,7 +277,6 @@ class RagService {
       const ftsRes = await query(ftsSql, ftsParams);
       ftsRows = ftsRes.rows;
 
-      // Si el AND estricto de websearch no trajo nada, probar con plain OR
       if (ftsRows.length === 0) {
         const terms = expandedSearch
           .replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -142,7 +318,7 @@ class RagService {
       console.warn('[RagService] Aviso en FTS:', ftsErr.message);
     }
 
-    // 2B. Búsqueda por trigramas + coincidencias exactas de número de ley/artículo
+    // 2B. Búsqueda por trigramas + coincidencias exactas de texto
     let trgmRows = [];
     try {
       const trgmSql = `
@@ -214,11 +390,12 @@ class RagService {
       }
     } catch {}
 
-    const fused = this.computeRrfScores([ftsRows, trgmRows, vectorRows], 60).slice(0, poolSize);
+    const fused = this.computeRrfScores([exactRows, ftsRows, trgmRows, vectorRows], 60).slice(0, poolSize);
 
     return {
       candidates: fused,
       channelsUsed: {
+        exact: exactRows.length,
         fts: ftsRows.length,
         trigram: trgmRows.length,
         vector: vectorRows.length,
@@ -296,7 +473,7 @@ class RagService {
         messages: [
           {
             role: 'system',
-            content: `Eres un reranker jurídico. Dada una consulta y una lista de fragmentos numerados, devuelve EXCLUSIVAMENTE un array JSON de índices ordenados de mayor a menor relevancia jurídica (máximo ${limit} elementos). Ejemplo: [2,0,4,1]. Sin texto adicional.`
+            content: `Eres un reranker jurídico. Dada una consulta y una lista de fragmentos numerados, devuelve EXCLUSIVAMENTE un array JSON de índices ordenados de mayor a menor relevancia jurídica (máximo ${candidates.length} elementos). Ejemplo: [2,0,4,1]. Sin texto adicional.`
           },
           {
             role: 'user',
@@ -306,11 +483,11 @@ class RagService {
       });
 
       const match = String(res.content || '').match(/\[[\d,\s]+\]/);
-      if (!match) return { ranked: candidates.slice(0, limit), reranked: false };
+      if (!match) return { ranked: candidates, reranked: false };
 
       const indices = JSON.parse(match[0]);
       if (!Array.isArray(indices) || indices.length === 0) {
-        return { ranked: candidates.slice(0, limit), reranked: false };
+        return { ranked: candidates, reranked: false };
       }
 
       const ordered = [];
@@ -319,20 +496,19 @@ class RagService {
         if (Number.isInteger(idx) && idx >= 0 && idx < candidates.length && !used.has(idx)) {
           used.add(idx);
           ordered.push(candidates[idx]);
-          if (ordered.length >= limit) break;
         }
       }
-      for (let i = 0; i < candidates.length && ordered.length < limit; i++) {
+      for (let i = 0; i < candidates.length; i++) {
         if (!used.has(i)) ordered.push(candidates[i]);
       }
       return { ranked: ordered, reranked: true };
     } catch {
-      return { ranked: candidates.slice(0, limit), reranked: false };
+      return { ranked: candidates, reranked: false };
     }
   }
 
   /**
-   * Etapa 5 (NVIDIA RAG): Síntesis forense fundamentada con citas [1], [2]... vía FreeLLMAPI (timeout 18s)
+   * Etapa 5 (NVIDIA RAG): Síntesis forense estrictamente fundamentada (temperature: 0)
    */
   async synthesizeAnswer(queryText, structuredResults) {
     if (structuredResults.length === 0) {
@@ -343,23 +519,31 @@ class RagService {
       const alerta = item.redJuridica?.alertaDerogacion
         ? ` [ALERTA: NORMA DEROGADA${item.redJuridica.derogadaPor?.length ? ' por ' + item.redJuridica.derogadaPor.join(', ') : ''}]`
         : '';
-      return `[${idx + 1}] ${item.normativa.titulo} (${item.normativa.identificador}, Fuero: ${item.normativa.fuero}, Estado: ${item.normativa.estadoVigencia})${alerta} — ${item.articulo}\n${String(item.texto || '').slice(0, 900)}`;
+      return `[${idx + 1}] ${item.normativa.titulo} (${item.normativa.identificador}, Fuero: ${item.normativa.fuero}, Estado: ${item.normativa.estadoVigencia})${alerta} — ${item.articulo}\n${String(item.texto || '').slice(0, 1400)}`;
     }).join('\n\n');
 
     try {
       const res = await freeLlmService.chatCompletion({
         model: 'auto',
-        temperature: 0.2,
-        maxTokens: 700,
+        temperature: 0,
+        maxTokens: 750,
         timeoutMs: 18000,
         messages: [
           {
             role: 'system',
-            content: 'Eres un asistente jurídico forense especializado en legislación de la República del Paraguay. Responde de forma clara, precisa y concisa basándote EXCLUSIVAMENTE en los fragmentos provistos. Cita las fuentes con [1], [2], etc. Si algún fragmento corresponde a una norma DEROGADA o MODIFICADA, adviértelo explícitamente. No inventes artículos ni leyes que no figuren en el contexto.'
+            content:
+              'Eres un auditor jurídico forense especializado en legislación de la República del Paraguay. ' +
+              'REGLAS ESTRICTAS CONTRA ALUCINACIONES:\n' +
+              '1. Usa ÚNICAMENTE los hechos, artículos, leyes, decretos, acordadas y sentencias que aparecen literalmente en el contexto [1]..[N].\n' +
+              '2. PROHIBIDO citar números de artículos, leyes, decretos, fechas o montos que no figuren de forma literal en los fragmentos.\n' +
+              '3. Respalda cada afirmación jurídica con su cita exacta entre corchetes ([1], [2], etc.).\n' +
+              '4. Si el contexto NO contiene la información o el artículo solicitado, responde explícitamente: "No consta en los fragmentos oficiales recuperados en la base de datos".\n' +
+              '5. Si una norma figura como DEROGADA o MODIFICADA, adviértelo de forma expresa.\n' +
+              '6. Responde en español, de forma concisa, precisa y verificable.'
           },
           {
             role: 'user',
-            content: `Consulta jurídica: ${queryText}\n\nContexto oficial recuperado:\n${contextBlock}`
+            content: `Consulta jurídica: ${queryText}\n\nFragmentos oficiales verificables:\n${contextBlock}`
           }
         ]
       });
@@ -375,8 +559,7 @@ class RagService {
   }
 
   /**
-   * Pipeline completo estilo NVIDIA RAG:
-   * Query Rewrite -> Hybrid Retrieval (FTS + Trigram + Vector) + RRF -> Graph Enrichment -> Rerank -> Synthesis
+   * Pipeline completo estilo NVIDIA RAG + Auditor Determinista de Citas
    */
   async searchLegalContext(queryText, limit = 5, { fuero = '', includeSynthesis = true } = {}) {
     if (!queryText || typeof queryText !== 'string') {
@@ -394,7 +577,7 @@ class RagService {
       originalQuery: cleanQuery,
       rewrittenQuery,
       fuero,
-      poolSize: Math.max(15, safeLimit * 3)
+      poolSize: Math.max(20, safeLimit * 4)
     });
 
     if (candidates.length === 0) {
@@ -404,20 +587,22 @@ class RagService {
         totalResultados: 0,
         respuestaForense: 'No se encontraron concordancias en la base jurídica indexada. Verifica que la sincronización de fuentes haya concluido.',
         modelUsed: null,
+        verificacionForense: null,
         resultados: [],
         pipeline: { channelsUsed, reranked: false }
       };
     }
 
-    // 3. Reranking contextual
-    const { ranked, reranked } = await this.rerankCandidates(cleanQuery, candidates, safeLimit);
+    // 3. Reranking contextual + diversidad por normativa (máx 2 fragmentos por norma si hay variedad)
+    const { ranked: rerankedPool, reranked } = await this.rerankCandidates(cleanQuery, candidates, safeLimit);
+    const selected = this._applyDiversityCap(rerankedPool, safeLimit, 2);
 
     // 4. Enriquecimiento con grafo de vigencia Neo4j
-    const uniqueIdentifiers = [...new Set(ranked.map(m => m.identificador))];
+    const uniqueIdentifiers = [...new Set(selected.map(m => m.identificador))];
     const graphMap = await this.enrichWithGraph(uniqueIdentifiers);
 
-    const maxRrf = Math.max(...ranked.map(r => r.rrf_score || 0.0001), 0.0001);
-    const structuredResults = ranked.map(match => {
+    const maxRrf = Math.max(...selected.map(r => r.rrf_score || 0.0001), 0.0001);
+    const structuredResults = selected.map(match => {
       const graphData = graphMap.get(match.identificador) || {
         estadoGrafo: match.estado_registro,
         derogadaPor: [],
@@ -460,13 +645,17 @@ class RagService {
       };
     });
 
-    // 5. Síntesis forense con citas vía FreeLLMAPI
+    // 5. Síntesis forense con temperatura 0 + auditoría determinista de citas
     let respuestaForense = null;
     let modelUsed = null;
+    let verificacionForense = null;
     if (includeSynthesis) {
       const synthesis = await this.synthesizeAnswer(cleanQuery, structuredResults);
       respuestaForense = synthesis.answer;
       modelUsed = synthesis.modelUsed;
+      if (respuestaForense) {
+        verificacionForense = this.verifyGroundedResponse(respuestaForense, structuredResults);
+      }
     }
 
     return {
@@ -475,6 +664,7 @@ class RagService {
       totalResultados: structuredResults.length,
       respuestaForense,
       modelUsed,
+      verificacionForense,
       resultados: structuredResults,
       pipeline: { channelsUsed, reranked }
     };

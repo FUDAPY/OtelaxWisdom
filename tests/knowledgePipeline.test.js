@@ -86,3 +86,48 @@ test('RagService: computeRrfScores fusiona rankings híbridos priorizando concor
   assert.ok(fused[0].rrf_score > fused[1].rrf_score);
   assert.equal(fused.length, 4);
 });
+
+test('LegalNormalizer: libros/partes de un mismo código generan identificadores únicos', () => {
+  const md1 = `---
+titulo: "Código Civil — Libro I"
+tipo: "CODIGO"
+numero_norma: "Ley N° 1183/1985"
+---
+Libro primero personas y familia.`;
+  const md2 = `---
+titulo: "Código Civil — Libro II"
+tipo: "CODIGO"
+numero_norma: "Ley N° 1183/1985"
+---
+Libro segundo obligaciones.`;
+
+  const id1 = legalNormalizer.parseMarkdownDocument(md1, 'CIVIL Y COMERCIAL/Codigos/codigo-civil-libro-1-personas-y-familia.md').parsed.identificador;
+  const id2 = legalNormalizer.parseMarkdownDocument(md2, 'CIVIL Y COMERCIAL/Codigos/codigo-civil-libro-2-hechos-actos-juridicos-y-obligaciones.md').parsed.identificador;
+
+  assert.notEqual(id1, id2);
+  assert.match(id1, /LIBRO_1$/);
+  assert.match(id2, /LIBRO_2$/);
+});
+
+test('RagService: verifyGroundedResponse valida citas reales y detecta alucinaciones', () => {
+  const context = [
+    {
+      normativa: { identificador: 'CODIGO_1183_1985', tipo: 'CODIGO', numero: '1183', anio: 1985, titulo: 'Código Civil Ley N° 1183/1985', vigenciaDetalle: '' },
+      articulo: 'Art. 782',
+      texto: 'En la compraventa a plazos, abonado el 25% del precio no procede la resolución.'
+    }
+  ];
+
+  const cleanAnswer = 'Conforme al Art. 782 de la Ley N° 1183/1985 [1], abonado el 25% no procede la resolución.';
+  const okCheck = ragService.verifyGroundedResponse(cleanAnswer, context);
+  assert.equal(okCheck.verificado, true);
+  assert.equal(okCheck.estado, 'VERIFICADO');
+
+  const hallucinatedAnswer = 'Según el Art. 999 de la Ley N° 9999/2025 [1] y [9], se duplica el plazo.';
+  const badCheck = ragService.verifyGroundedResponse(hallucinatedAnswer, context);
+  assert.equal(badCheck.verificado, false);
+  assert.equal(badCheck.estado, 'CON_OBSERVACIONES');
+  assert.deepEqual(badCheck.citasInvalidas, [9]);
+  assert.ok(badCheck.normasNoVerificadas.some(n => n.includes('9999')));
+  assert.ok(badCheck.articulosNoVerificados.some(a => a.includes('999')));
+});

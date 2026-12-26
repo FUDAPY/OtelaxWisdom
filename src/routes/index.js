@@ -40,10 +40,12 @@ router.get('/health/ai', requireAuth, async (req, res) => {
   return res.status(statusCode).json(health);
 });
 
-// Búsqueda RAG híbrida, Grafo real Neo4j e Ingesta
+// Búsqueda RAG híbrida, Grafo real Neo4j, Explorador de Artículos e Ingesta
 router.post('/search', requireAuth, (req, res) => ragController.search(req, res));
 router.post('/ingest', requireAuth, (req, res) => ragController.ingest(req, res));
 router.get('/graph', requireAuth, (req, res) => ragController.getGraph(req, res));
+router.get('/normativas', requireAuth, (req, res) => ragController.listNormativas(req, res));
+router.get('/normativas/:identificador/articulos', requireAuth, (req, res) => ragController.getNormativaArticulos(req, res));
 
 // Sincronización de conocimiento jurídico y portales oficiales
 router.get('/sync/status', requireAuth, (req, res) => ragController.getSyncStatus(req, res));

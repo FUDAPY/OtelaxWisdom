@@ -1,3 +1,4 @@
+const { query: pgQuery } = require('../config/postgres');
 const ragService = require('../services/ragService');
 const ingestionWorker = require('../services/ingestionWorker');
 const graphService = require('../services/graphService');
@@ -114,6 +115,12 @@ class RagController {
             console.error('[RagController] Error en sync zetti:', err.message);
           });
         });
+      } else if (normalizedTarget === 'enrich_articles') {
+        setImmediate(() => {
+          knowledgeSyncService.enrichSummaryNormativas({ maxDocs: 40 }).catch((err) => {
+            console.error('[RagController] Error en enrich_articles:', err.message);
+          });
+        });
       } else if (normalizedTarget === 'official') {
         setImmediate(() => {
           knowledgeSyncService.syncOfficialPortals(sources).catch((err) => {
@@ -139,6 +146,119 @@ class RagController {
         error: 'Internal Server Error',
         message: error.message
       });
+    }
+  }
+
+  /**
+   * Lista las normativas almacenadas con conteo de chunks y artículos formales
+   * GET /api/v1/normativas
+   */
+  async listNormativas(req, res) {
+    try {
+      const { fuero = '', q = '', limit = 100 } = req.query || {};
+      const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 300);
+      const conditions = [];
+      const params = [];
+
+      if (fuero && String(fuero).trim()) {
+        params.push(String(fuero).trim().toUpperCase());
+        conditions.push(`UPPER(COALESCE(n.fuero, 'GENERAL')) = $${params.length}`);
+      }
+      if (q && String(q).trim()) {
+        params.push(`%${String(q).trim()}%`);
+        conditions.push(`(n.titulo ILIKE $${params.length} OR n.identificador ILIKE $${params.length} OR n.numero ILIKE $${params.length})`);
+      }
+
+      params.push(safeLimit);
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const sql = `
+        SELECT
+          n.identificador, n.tipo, n.numero, n.anio, n.titulo, n.fuente,
+          COALESCE(n.fuero, 'GENERAL') AS fuero, n.url_fuente, n.vigencia_detalle, n.estado,
+          COUNT(c.id)::int AS chunks_count,
+          COUNT(c.id) FILTER (WHERE c.articulo_numero ILIKE 'Art.%')::int AS articulos_count
+        FROM normativas n
+        LEFT JOIN chunks c ON c.normativa_id = n.id
+        ${whereClause}
+        GROUP BY n.id
+        ORDER BY articulos_count DESC, n.titulo ASC
+        LIMIT $${params.length};
+      `;
+      const result = await pgQuery(sql, params);
+      return res.status(200).json({ total: result.rows.length, normativas: result.rows });
+    } catch (error) {
+      return res.status(500).json({ error: 'Internal Server Error', message: error.message });
+    }
+  }
+
+  /**
+   * Devuelve todos los artículos/fragmentos almacenados de una normativa en orden secuencial
+   * GET /api/v1/normativas/:identificador/articulos
+   */
+  async getNormativaArticulos(req, res) {
+    try {
+      const identificador = String(req.params.identificador || '').trim();
+      const filterQ = String(req.query?.q || '').trim();
+
+      const normRes = await pgQuery(
+        `
+        SELECT id, identificador, tipo, numero, anio, titulo, fuente,
+               COALESCE(fuero, 'GENERAL') AS fuero, url_fuente, vigencia_detalle, estado, fecha_promulgacion
+        FROM normativas
+        WHERE identificador = $1
+        LIMIT 1;
+        `,
+        [identificador]
+      );
+
+      if (normRes.rows.length === 0) {
+        return res.status(404).json({
+          error: 'Not Found',
+          message: `Normativa "${identificador}" no encontrada en la base de datos.`
+        });
+      }
+
+      const norm = normRes.rows[0];
+      const chunksSql = filterQ
+        ? `
+          SELECT id, articulo_numero, chunk_index, texto
+          FROM chunks
+          WHERE normativa_id = $1 AND (articulo_numero ILIKE $2 OR texto ILIKE $2)
+          ORDER BY chunk_index ASC;
+        `
+        : `
+          SELECT id, articulo_numero, chunk_index, texto
+          FROM chunks
+          WHERE normativa_id = $1
+          ORDER BY chunk_index ASC;
+        `;
+      const chunksParams = filterQ ? [norm.id, `%${filterQ}%`] : [norm.id];
+      const chunksRes = await pgQuery(chunksSql, chunksParams);
+
+      return res.status(200).json({
+        normativa: {
+          identificador: norm.identificador,
+          tipo: norm.tipo,
+          numero: norm.numero,
+          anio: norm.anio,
+          titulo: norm.titulo,
+          fuente: norm.fuente,
+          fuero: norm.fuero,
+          urlFuente: norm.url_fuente || '',
+          vigenciaDetalle: norm.vigencia_detalle || '',
+          estado: norm.estado,
+          fechaPromulgacion: norm.fecha_promulgacion
+        },
+        totalArticulos: chunksRes.rows.length,
+        articulos: chunksRes.rows.map(r => ({
+          id: r.id,
+          articuloNumero: r.articulo_numero,
+          chunkIndex: r.chunk_index,
+          texto: r.texto
+        }))
+      });
+    } catch (error) {
+      return res.status(500).json({ error: 'Internal Server Error', message: error.message });
     }
   }
 }

@@ -119,9 +119,18 @@ class LegalNormalizer {
       estado = 'MODIFICADA';
     }
 
-    const identificador = (numMatch || singleNumMatch)
+    let identificador = (numMatch || singleNumMatch)
       ? `${tipo}_${numero}_${anio}`
       : this._slugifyId(`${tipo}_${fileName || titulo}`);
+
+    // Evita colisiones entre libros, partes, guías, índices o variantes de un mismo código/ley
+    const variantMatch = fileName.match(/\b(libro[-_]\d+|parte[-_]\d+|tomo[-_]\d+|guia|indice|competencia|texto[-_]integro|anexo[-_]?\d*)\b/i);
+    if (variantMatch && (numMatch || singleNumMatch)) {
+      const suffix = this._slugifyId(variantMatch[1]);
+      if (suffix && !identificador.endsWith(`_${suffix}`)) {
+        identificador = `${identificador}_${suffix}`.slice(0, 100);
+      }
+    }
 
     const fechaMatch = (frontmatter.actualizado || '').match(/^(\d{4}-\d{2}-\d{2})$/);
     const fechaPromulgacion = fechaMatch ? fechaMatch[1] : null;

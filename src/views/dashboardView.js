@@ -1,6 +1,9 @@
 /**
- * Renderiza la vista principal del Dashboard Forense con split-screen,
- * grafo real desde Neo4j, RAG híbrido estilo NVIDIA + FreeLLMAPI y panel de sincronización.
+ * Renderiza la vista principal del Dashboard Forense con split-screen:
+ * - Grafo real interactivo desde Neo4j (click/hover/halo/filtro por fuero)
+ * - Panel derecho con 2 pestañas: Consulta RAG IA (con auditor anti-alucinaciones)
+ *   y Visor Íntegro Artículo por Artículo (sin truncar, directo desde PostgreSQL)
+ * - Modal de Fuentes Oficiales & Sincronización con enriquecedor de texto íntegro
  */
 function renderDashboardView() {
   return `<!DOCTYPE html>
@@ -26,7 +29,6 @@ function renderDashboardView() {
       </div>
     </div>
 
-    <!-- Indicador de FreeLLMAPI, Fuentes y Sesión -->
     <div class="flex items-center gap-3 text-xs">
       <button
         id="open-sync-modal"
@@ -55,18 +57,17 @@ function renderDashboardView() {
 
       <button
         id="logout-btn"
-        class="px-2.5 py-1 rounded bg-rose-950/80 hover:bg-rose-900 border border-rose-800 text-rose-200 text-[11px] font-medium transition flex items-center gap-1"
+        class="px-2.5 py-1 rounded bg-rose-950/80 hover:bg-rose-900 border border-rose-800 text-rose-200 text-[11px] font-medium transition"
       >
         Salir
       </button>
     </div>
   </header>
 
-  <!-- Disposición Split-Screen: 62% Grafo / 38% Panel Forense RAG -->
+  <!-- Disposición Split-Screen: 55% Grafo / 45% Panel Forense & Artículos -->
   <main class="flex flex-1 overflow-hidden">
-    <!-- Sección Izquierda: Grafo de Conocimiento (62%) -->
-    <section class="relative h-full w-[62%] border-r border-slate-800 bg-slate-950">
-      <!-- Controles superiores: Leyenda + Filtro por Fuero + Búsqueda en grafo -->
+    <!-- Sección Izquierda: Grafo de Conocimiento (55%) -->
+    <section class="relative h-full w-[55%] border-r border-slate-800 bg-slate-950">
       <div class="absolute left-3 right-3 top-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         <div class="flex items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur pointer-events-auto">
           <span class="flex items-center gap-1 text-emerald-400"><span class="h-2 w-2 rounded-full bg-emerald-500"></span> Vigente</span>
@@ -84,7 +85,7 @@ function renderDashboardView() {
             type="text"
             id="graph-search"
             placeholder="Resaltar ley..."
-            class="w-32 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+            class="w-28 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
           />
           <button id="refresh-graph-btn" title="Recargar grafo" class="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">
             ↻
@@ -105,46 +106,69 @@ function renderDashboardView() {
       <div id="graph-container" class="w-full h-full"></div>
     </section>
 
-    <!-- Sección Derecha: Panel Forense RAG (38%) -->
-    <section class="h-full w-[38%] flex flex-col bg-slate-900 border-l border-slate-800 text-slate-100">
-      <div class="border-b border-slate-800 px-4 py-3">
-        <h2 class="text-sm font-semibold tracking-wide text-amber-400">Panel Forense &amp; RAG Híbrido</h2>
-        <p class="text-[11px] text-slate-400">Query Rewrite &rarr; FTS + Trigramas + RRF &rarr; Grafo &rarr; Rerank &rarr; Síntesis IA</p>
+    <!-- Sección Derecha: Panel Forense & Visor Artículo por Artículo (45%) -->
+    <section class="h-full w-[45%] flex flex-col bg-slate-900 border-l border-slate-800 text-slate-100">
+      <!-- Pestañas -->
+      <div class="flex border-b border-slate-800 bg-slate-900/95">
+        <button id="tab-rag" class="flex-1 py-2.5 text-xs font-semibold border-b-2 border-amber-500 text-amber-400 bg-slate-950/40 transition">
+          Consulta RAG IA
+        </button>
+        <button id="tab-articles" class="flex-1 py-2.5 text-xs font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
+          Artículos de la Norma
+        </button>
       </div>
 
-      <!-- Tarjeta de Metadatos de Selección -->
-      <div class="border-b border-slate-800 px-4 py-2.5 max-h-40 overflow-y-auto">
-        <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">Normativa Seleccionada</div>
-        <div id="selected-card" class="mt-1.5 rounded-md border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-400 text-center">
-          Haz clic en un nodo del grafo para auditar su vigencia, fuero y enlace oficial.
+      <!-- VISTA 1: Consulta RAG IA con Auditor Anti-Alucinaciones -->
+      <div id="panel-rag" class="flex-1 flex flex-col overflow-hidden">
+        <div id="rag-results" class="flex-1 overflow-y-auto p-3.5 space-y-3 select-text">
+          <div class="text-center p-6 text-xs text-slate-400 space-y-2">
+            <p class="text-slate-300 font-medium">Motor RAG Híbrido con Auditoría de Citas</p>
+            <p>Haz una consulta jurídica o presiona cualquier nodo del grafo para leer todos sus artículos íntegros directamente aquí.</p>
+          </div>
         </div>
+
+        <form id="rag-form" class="border-t border-slate-800 p-3">
+          <div class="flex gap-2">
+            <input
+              type="text"
+              id="rag-query"
+              placeholder="Ej: regla del 25% compraventa a plazos art 782..."
+              class="flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-400 focus:border-amber-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              id="rag-submit"
+              class="rounded bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition disabled:opacity-50"
+            >
+              Consultar
+            </button>
+          </div>
+        </form>
       </div>
 
-      <!-- Resultados RAG + Síntesis Forense -->
-      <div id="rag-results" class="flex-1 overflow-y-auto p-3.5 space-y-3 select-text">
-        <div class="text-center p-6 text-xs text-slate-400">
-          Introduce una consulta jurídica paraguaya para obtener una síntesis fundamentada con citas oficiales.
+      <!-- VISTA 2: Visor Íntegro Artículo por Artículo -->
+      <div id="panel-articles" class="hidden flex-1 flex flex-col overflow-hidden">
+        <div class="border-b border-slate-800 p-3 space-y-2 bg-slate-950/50">
+          <div id="selected-card" class="text-xs text-slate-400 text-center py-2">
+            Haz clic en un nodo del grafo o en "Leer ley completa" desde un resultado RAG.
+          </div>
+          <div id="article-filter-bar" class="hidden flex gap-2">
+            <input
+              type="text"
+              id="article-filter-input"
+              placeholder="Filtrar por N° de artículo (ej. 782) o palabra..."
+              class="flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+            />
+            <span id="article-count-badge" class="self-center font-mono text-[10px] text-amber-400 shrink-0">0 arts.</span>
+          </div>
+        </div>
+
+        <div id="articles-list" class="flex-1 overflow-y-auto p-3.5 space-y-3 select-text">
+          <div class="text-center p-6 text-xs text-slate-500">
+            Selecciona una normativa para explorar su texto completo artículo por artículo.
+          </div>
         </div>
       </div>
-
-      <!-- Formulario de Consulta -->
-      <form id="rag-form" class="border-t border-slate-800 p-3 space-y-2">
-        <div class="flex gap-2">
-          <input
-            type="text"
-            id="rag-query"
-            placeholder="Ej: regla del 25% compraventa a plazos art 782..."
-            class="flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-400 focus:border-amber-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            id="rag-submit"
-            class="rounded bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition disabled:opacity-50"
-          >
-            Consultar
-          </button>
-        </div>
-      </form>
     </section>
   </main>
 
@@ -168,7 +192,7 @@ function renderDashboardView() {
         </div>
         <div class="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
           <div id="sync-total-chunks" class="text-lg font-bold text-sky-400">0</div>
-          <div class="text-[10px] text-slate-400">Fragmentos RAG</div>
+          <div class="text-[10px] text-slate-400">Artículos / Chunks</div>
         </div>
         <div class="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
           <div id="sync-state-label" class="text-sm font-semibold text-emerald-400">En espera</div>
@@ -182,13 +206,16 @@ function renderDashboardView() {
 
       <div class="flex flex-wrap gap-2 mb-3">
         <button id="btn-sync-zetti" class="rounded bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50">
-          Sincronizar Legislación Zetti (216+ .md)
+          Sincronizar Legislación Zetti (215+ .md)
+        </button>
+        <button id="btn-sync-enrich" class="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+          Completar Artículos Íntegros (Oficiales)
         </button>
         <button id="btn-sync-official" class="rounded bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
           Actualizar Portales Oficiales
         </button>
         <button id="btn-refresh-sync" class="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs text-slate-200">
-          Refrescar Estado
+          Refrescar
         </button>
       </div>
 
@@ -243,14 +270,33 @@ function renderDashboardView() {
       return /^https?:\\/\\//i.test(u) ? u : '';
     }
 
+    // Gestión de pestañas del panel derecho
+    const tabRag = document.getElementById('tab-rag');
+    const tabArticles = document.getElementById('tab-articles');
+    const panelRag = document.getElementById('panel-rag');
+    const panelArticles = document.getElementById('panel-articles');
+
+    function switchTab(tabName) {
+      if (tabName === 'articles') {
+        panelRag.classList.add('hidden');
+        panelArticles.classList.remove('hidden');
+        tabArticles.className = 'flex-1 py-2.5 text-xs font-semibold border-b-2 border-amber-500 text-amber-400 bg-slate-950/40 transition';
+        tabRag.className = 'flex-1 py-2.5 text-xs font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition';
+      } else {
+        panelArticles.classList.add('hidden');
+        panelRag.classList.remove('hidden');
+        tabRag.className = 'flex-1 py-2.5 text-xs font-semibold border-b-2 border-amber-500 text-amber-400 bg-slate-950/40 transition';
+        tabArticles.className = 'flex-1 py-2.5 text-xs font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition';
+      }
+    }
+    tabRag.addEventListener('click', () => switchTab('rag'));
+    tabArticles.addEventListener('click', () => switchTab('articles'));
+
     // 1. Verificación obligatoria de autenticación
     async function checkAuth() {
       try {
         const res = await fetch('/api/auth/me', { headers: { Accept: 'application/json' } });
-        if (!res.ok) {
-          window.location.href = '/login';
-          return;
-        }
+        if (!res.ok) { window.location.href = '/login'; return; }
         const data = await res.json();
         if (data.user) {
           document.getElementById('user-display').textContent = data.user.name || data.user.email;
@@ -324,7 +370,96 @@ function renderDashboardView() {
       }
     });
 
-    // 4. Grafo Real desde Neo4j (/api/v1/graph)
+    // 4. Visor Artículo por Artículo (sin truncar, directo desde PostgreSQL)
+    const articlesList = document.getElementById('articles-list');
+    const selectedCard = document.getElementById('selected-card');
+    const articleFilterBar = document.getElementById('article-filter-bar');
+    const articleFilterInput = document.getElementById('article-filter-input');
+    const articleCountBadge = document.getElementById('article-count-badge');
+    let currentArticles = [];
+
+    function renderArticles(filterText = '') {
+      const ft = String(filterText || '').trim().toLowerCase();
+      const filtered = ft
+        ? currentArticles.filter(a =>
+            String(a.articuloNumero || '').toLowerCase().includes(ft) ||
+            String(a.texto || '').toLowerCase().includes(ft)
+          )
+        : currentArticles;
+
+      articleCountBadge.textContent = filtered.length + ' / ' + currentArticles.length + ' arts.';
+
+      if (filtered.length === 0) {
+        articlesList.innerHTML = '<div class="text-center p-6 text-xs text-slate-400">No se encontraron artículos con ese filtro.</div>';
+        return;
+      }
+
+      articlesList.innerHTML = filtered.map(a =>
+        '<div class="rounded-md border border-slate-800 bg-slate-950 p-3 space-y-1.5">' +
+          '<div class="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1">' +
+            '<span class="font-semibold text-amber-400 text-xs">' + escapeHtml(a.articuloNumero || ('Sección ' + (a.chunkIndex + 1))) + '</span>' +
+            '<span class="font-mono text-[9px] text-slate-500">#' + (a.chunkIndex + 1) + '</span>' +
+          '</div>' +
+          '<div class="text-slate-100 text-[11.5px] leading-relaxed whitespace-pre-wrap">' + escapeHtml(a.texto) + '</div>' +
+        '</div>'
+      ).join('');
+    }
+
+    articleFilterInput.addEventListener('input', () => renderArticles(articleFilterInput.value));
+
+    async function openNormativaArticles(identificador, fallbackNode = null) {
+      switchTab('articles');
+      articleFilterInput.value = '';
+      articlesList.innerHTML = '<div class="text-center p-6 text-xs text-slate-400 animate-pulse">Cargando artículos íntegros desde PostgreSQL...</div>';
+
+      try {
+        const res = await fetch('/api/v1/normativas/' + encodeURIComponent(identificador) + '/articulos');
+        if (res.status === 401) { window.location.href = '/login'; return; }
+
+        if (!res.ok) {
+          if (fallbackNode) {
+            renderSelectedCard(fallbackNode);
+          } else {
+            selectedCard.innerHTML = '<div class="text-rose-300 text-xs">Normativa referenciada (' + escapeHtml(identificador) + ') aún no indexada con texto propio en PostgreSQL.</div>';
+          }
+          articleFilterBar.classList.add('hidden');
+          articlesList.innerHTML = '<div class="text-center p-6 text-xs text-slate-400">Esta norma fue detectada como cita/referencia en otra ley. Usa "Actualizar Portales Oficiales" o busca una norma indexada.</div>';
+          return;
+        }
+
+        const data = await res.json();
+        renderSelectedCard(data.normativa);
+        currentArticles = data.articulos || [];
+        articleFilterBar.classList.remove('hidden');
+        renderArticles('');
+      } catch (err) {
+        articlesList.innerHTML = '<div class="rounded border border-rose-800 bg-rose-950/50 p-2.5 text-xs text-rose-300">' + escapeHtml(err.message) + '</div>';
+      }
+    }
+
+    function renderSelectedCard(node) {
+      const isDerogada = node.estado === 'DEROGADA';
+      const isModificada = node.estado === 'MODIFICADA';
+      const cleanHref = safeUrl(node.urlFuente);
+      selectedCard.className = 'space-y-1 rounded-md border border-slate-700 bg-slate-950 p-2.5 text-xs text-left';
+      selectedCard.innerHTML =
+        '<div class="flex items-center justify-between gap-2">' +
+          '<span class="font-semibold text-white truncate">' + escapeHtml(node.titulo || node.label || node.identificador || node.id) + '</span>' +
+          '<span class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ' +
+            (isDerogada ? 'bg-rose-950 text-rose-300' : isModificada ? 'bg-yellow-950 text-yellow-300' : 'bg-emerald-950 text-emerald-300') +
+          '">' + escapeHtml(node.estado || 'VIGENTE') + '</span>' +
+        '</div>' +
+        '<div class="flex flex-wrap gap-x-3 text-[10px] text-slate-400">' +
+          '<span>ID: ' + escapeHtml(node.identificador || node.id) + '</span>' +
+          '<span>Fuero: ' + escapeHtml(node.fuero || 'GENERAL') + '</span>' +
+          '<span>Tipo: ' + escapeHtml(node.tipo || '') + '</span>' +
+        '</div>' +
+        (node.vigenciaDetalle ? '<div class="text-[10px] text-slate-400 italic">' + escapeHtml(node.vigenciaDetalle) + '</div>' : '') +
+        (cleanHref ? '<a href="' + escapeHtml(cleanHref) + '" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] text-sky-400 hover:text-sky-300 underline">Fuente oficial de respaldo &rarr;</a>' : '') +
+        (isDerogada ? '<div class="mt-1 rounded bg-rose-900/40 p-1.5 text-[10px] text-rose-200">Alerta: Norma derogada.</div>' : '');
+    }
+
+    // 5. Grafo Real desde Neo4j con click ultra-responsivo
     const graphContainer = document.getElementById('graph-container');
     const graphEmpty = document.getElementById('graph-empty');
     const graphStats = document.getElementById('graph-stats');
@@ -332,8 +467,10 @@ function renderDashboardView() {
     const graphSearch = document.getElementById('graph-search');
     let graphInstance = null;
     let currentHighlight = '';
+    let selectedNodeId = null;
 
     function getNodeColor(node) {
+      if (selectedNodeId && node.id === selectedNodeId) return '#f59e0b';
       if (currentHighlight) {
         const hay = ((node.label || '') + ' ' + (node.titulo || '') + ' ' + (node.id || '')).toLowerCase();
         if (!hay.includes(currentHighlight)) return '#1e293b';
@@ -353,7 +490,6 @@ function renderDashboardView() {
         if (res.status === 401) { window.location.href = '/login'; return; }
         const data = await res.json();
 
-        // Poblar dropdown de fueros manteniendo selección actual
         const currentVal = fueroFilter.value;
         const fueros = data.fueros || [];
         if (fueros.length > 0) {
@@ -366,25 +502,62 @@ function renderDashboardView() {
         const totalLinks = data.stats?.totalLinks || 0;
         graphStats.textContent = totalNodes + ' nodos · ' + totalLinks + ' vínculos (' + (data.source || 'neo4j') + ')';
 
-        if (totalNodes === 0) {
-          graphEmpty.classList.remove('hidden');
-        } else {
-          graphEmpty.classList.add('hidden');
-        }
+        if (totalNodes === 0) graphEmpty.classList.remove('hidden');
+        else graphEmpty.classList.add('hidden');
 
         if (typeof ForceGraph !== 'undefined') {
           if (!graphInstance) {
             graphInstance = ForceGraph()(graphContainer)
               .nodeId('id')
-              .nodeLabel(node => (node.label || node.id) + ' — ' + (node.titulo || '') + ' [' + (node.fuero || '') + ']')
+              .nodeLabel(node => (node.label || node.id) + ' — ' + (node.titulo || '') + ' (Clic para leer artículos)')
               .nodeColor(getNodeColor)
-              .nodeRelSize(5.5)
+              .nodePointerAreaPaint((node, color, ctx) => {
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.arc(node.x, node.y, 12, 0, 2 * Math.PI, false);
+                ctx.fill();
+              })
+              .nodeCanvasObject((node, ctx, globalScale) => {
+                const isSelected = selectedNodeId && node.id === selectedNodeId;
+                const radius = isSelected ? 7.5 : 5;
+
+                ctx.beginPath();
+                ctx.arc(node.x, node.y, radius, 0, 2 * Math.PI, false);
+                ctx.fillStyle = getNodeColor(node);
+                ctx.fill();
+
+                if (isSelected) {
+                  ctx.lineWidth = 2 / globalScale;
+                  ctx.strokeStyle = '#ffffff';
+                  ctx.stroke();
+                }
+
+                const matchesHighlight = currentHighlight && ((node.label || '') + ' ' + (node.titulo || '') + ' ' + (node.id || '')).toLowerCase().includes(currentHighlight);
+                if (isSelected || matchesHighlight || globalScale >= 1.15) {
+                  const label = node.label || node.id;
+                  const fontSize = Math.max(3, 11 / globalScale);
+                  ctx.font = fontSize + 'px sans-serif';
+                  ctx.textAlign = 'center';
+                  ctx.textBaseline = 'top';
+                  ctx.fillStyle = isSelected ? '#fde68a' : '#cbd5e1';
+                  ctx.fillText(label, node.x, node.y + radius + 2);
+                }
+              })
               .linkDirectionalArrowLength(4)
               .linkDirectionalArrowRelPos(1)
               .linkCurvature(0.15)
               .linkColor(link => link.label === 'DEROGA' ? '#f43f5e' : link.label === 'MODIFICA' ? '#eab308' : '#334155')
               .linkLabel(link => link.label)
-              .onNodeClick(node => selectNode(node));
+              .onNodeHover(node => {
+                graphContainer.style.cursor = node ? 'pointer' : 'default';
+              })
+              .onNodeClick(node => {
+                selectedNodeId = node.id;
+                if (typeof node.x === 'number' && typeof node.y === 'number') {
+                  graphInstance.centerAt(node.x, node.y, 350);
+                }
+                openNormativaArticles(node.id, node);
+              });
 
             window.addEventListener('resize', () => {
               graphInstance.width(graphContainer.clientWidth).height(graphContainer.clientHeight);
@@ -393,7 +566,7 @@ function renderDashboardView() {
           graphInstance.graphData({ nodes: data.nodes || [], links: data.links || [] });
           graphInstance.width(graphContainer.clientWidth).height(graphContainer.clientHeight);
         }
-      } catch (err) {
+      } catch {
         graphStats.textContent = 'Error cargando grafo';
       }
     }
@@ -404,34 +577,9 @@ function renderDashboardView() {
       currentHighlight = graphSearch.value.trim().toLowerCase();
       if (graphInstance) graphInstance.nodeColor(getNodeColor);
     });
-
-    function selectNode(node) {
-      const card = document.getElementById('selected-card');
-      const isDerogada = node.estado === 'DEROGADA';
-      const isModificada = node.estado === 'MODIFICADA';
-      const cleanHref = safeUrl(node.urlFuente);
-      card.className = 'mt-1.5 space-y-1 rounded-md border border-slate-700 bg-slate-950 p-2.5 text-xs text-left';
-      card.innerHTML =
-        '<div class="flex items-center justify-between gap-2">' +
-          '<span class="font-semibold text-white truncate">' + escapeHtml(node.label || node.id) + '</span>' +
-          '<span class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ' +
-            (isDerogada ? 'bg-rose-950 text-rose-300' : isModificada ? 'bg-yellow-950 text-yellow-300' : 'bg-emerald-950 text-emerald-300') +
-          '">' + escapeHtml(node.estado || 'VIGENTE') + '</span>' +
-        '</div>' +
-        '<div class="text-slate-200 text-[11px] leading-snug">' + escapeHtml(node.titulo) + '</div>' +
-        '<div class="flex flex-wrap gap-x-3 text-[10px] text-slate-400">' +
-          '<span>Fuero: ' + escapeHtml(node.fuero || 'GENERAL') + '</span>' +
-          '<span>Tipo: ' + escapeHtml(node.tipo || '') + '</span>' +
-          (node.fuente ? '<span>Fuente: ' + escapeHtml(node.fuente) + '</span>' : '') +
-        '</div>' +
-        (node.vigenciaDetalle ? '<div class="text-[10px] text-slate-400 italic">' + escapeHtml(node.vigenciaDetalle) + '</div>' : '') +
-        (cleanHref ? '<a href="' + escapeHtml(cleanHref) + '" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] text-sky-400 hover:text-sky-300 underline mt-1">Ver fuente oficial &rarr;</a>' : '') +
-        (isDerogada ? '<div class="mt-1.5 rounded bg-rose-900/40 p-1.5 text-[10px] text-rose-200">Alerta: Norma derogada.</div>' : '');
-    }
-
     loadGraph();
 
-    // 5. Modal de Fuentes y Sincronización
+    // 6. Modal de Fuentes y Sincronización
     const syncModal = document.getElementById('sync-modal');
     const syncFeedback = document.getElementById('sync-feedback');
     let syncPollTimer = null;
@@ -457,14 +605,17 @@ function renderDashboardView() {
         const stateLabel = document.getElementById('sync-state-label');
         const syncDot = document.getElementById('sync-dot');
         const syncBtnLabel = document.getElementById('sync-btn-label');
+        const disableBtns = Boolean(st.isRunning);
+
+        document.getElementById('btn-sync-zetti').disabled = disableBtns;
+        document.getElementById('btn-sync-enrich').disabled = disableBtns;
+        document.getElementById('btn-sync-official').disabled = disableBtns;
 
         if (st.isRunning) {
           stateLabel.textContent = 'Sincronizando...';
           stateLabel.className = 'text-sm font-semibold text-amber-400 animate-pulse';
           syncDot.className = 'h-2 w-2 rounded-full bg-amber-400 animate-ping';
           syncBtnLabel.textContent = 'Sync: ' + (st.activeSource || 'activo');
-          document.getElementById('btn-sync-zetti').disabled = true;
-          document.getElementById('btn-sync-official').disabled = true;
           if (!syncPollTimer) {
             syncPollTimer = setInterval(async () => {
               await refreshSyncStatus();
@@ -476,8 +627,6 @@ function renderDashboardView() {
           stateLabel.className = 'text-sm font-semibold text-emerald-400';
           syncDot.className = 'h-2 w-2 rounded-full bg-emerald-400';
           syncBtnLabel.textContent = 'Fuentes (' + (st.totals?.normativas ?? 0) + ')';
-          document.getElementById('btn-sync-zetti').disabled = false;
-          document.getElementById('btn-sync-official').disabled = false;
           if (syncPollTimer) {
             clearInterval(syncPollTimer);
             syncPollTimer = null;
@@ -508,7 +657,7 @@ function renderDashboardView() {
 
     async function triggerSync(target) {
       syncFeedback.className = 'mb-3 p-2 rounded text-xs bg-sky-950 text-sky-200 border border-sky-800';
-      syncFeedback.textContent = 'Iniciando sincronización de ' + target + '...';
+      syncFeedback.textContent = 'Iniciando ' + target + '...';
       syncFeedback.classList.remove('hidden');
       try {
         const res = await fetch('/api/v1/sync/run', {
@@ -526,10 +675,11 @@ function renderDashboardView() {
     }
 
     document.getElementById('btn-sync-zetti').addEventListener('click', () => triggerSync('zetti'));
+    document.getElementById('btn-sync-enrich').addEventListener('click', () => triggerSync('enrich_articles'));
     document.getElementById('btn-sync-official').addEventListener('click', () => triggerSync('official'));
     refreshSyncStatus();
 
-    // 6. Búsqueda RAG Híbrida estilo NVIDIA + Síntesis FreeLLMAPI
+    // 7. Búsqueda RAG Híbrida + Auditor Anti-Alucinaciones
     const ragForm = document.getElementById('rag-form');
     const ragQuery = document.getElementById('rag-query');
     const ragResults = document.getElementById('rag-results');
@@ -540,8 +690,9 @@ function renderDashboardView() {
       const q = ragQuery.value.trim();
       if (!q) return;
 
+      switchTab('rag');
       ragSubmit.disabled = true;
-      ragResults.innerHTML = '<div class="text-center p-6 text-xs text-slate-400 animate-pulse">Ejecutando Query Rewrite, búsqueda híbrida (FTS + trigramas), reranking y síntesis con FreeLLMAPI...</div>';
+      ragResults.innerHTML = '<div class="text-center p-6 text-xs text-slate-400 animate-pulse">Ejecutando Query Rewrite, búsqueda híbrida, reranking, síntesis (temp 0) y auditoría anti-alucinaciones...</div>';
 
       try {
         const res = await fetch('/api/v1/search', {
@@ -563,11 +714,31 @@ function renderDashboardView() {
         }
 
         if (data.respuestaForense) {
-          html += '<div class="rounded-lg border border-amber-500/40 bg-amber-950/20 p-3 text-xs space-y-1.5">' +
-            '<div class="flex items-center justify-between">' +
+          const ver = data.verificacionForense;
+          let badgeHtml = '';
+          let warningHtml = '';
+          if (ver) {
+            if (ver.verificado) {
+              badgeHtml = '<span class="rounded bg-emerald-950 border border-emerald-700 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">Citas Verificadas</span>';
+            } else {
+              badgeHtml = '<span class="rounded bg-rose-950 border border-rose-700 px-1.5 py-0.5 text-[9px] font-semibold text-rose-300">Con Observaciones</span>';
+              const parts = [];
+              if (ver.citasInvalidas?.length) parts.push('Citas fuera de rango: [' + ver.citasInvalidas.join('], [') + ']');
+              if (ver.normasNoVerificadas?.length) parts.push('Normas no halladas en contexto: ' + ver.normasNoVerificadas.join(', '));
+              if (ver.articulosNoVerificados?.length) parts.push('Artículos no hallados en contexto: ' + ver.articulosNoVerificados.join(', '));
+              warningHtml = '<div class="rounded bg-rose-950/70 border border-rose-800/80 p-2 text-[10px] text-rose-200">Auditoría Anti-Alucinación: ' + escapeHtml(parts.join(' · ')) + '</div>';
+            }
+          }
+
+          html += '<div class="rounded-lg border border-amber-500/40 bg-amber-950/20 p-3 text-xs space-y-2">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
               '<span class="font-semibold text-amber-400">Síntesis Forense IA</span>' +
-              (data.modelUsed ? '<span class="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 font-mono text-[9px] text-slate-300">' + escapeHtml(data.modelUsed) + '</span>' : '') +
+              '<div class="flex items-center gap-1.5">' +
+                badgeHtml +
+                (data.modelUsed ? '<span class="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 font-mono text-[9px] text-slate-300">' + escapeHtml(data.modelUsed) + '</span>' : '') +
+              '</div>' +
             '</div>' +
+            warningHtml +
             '<div class="text-slate-100 text-[11.5px] leading-relaxed whitespace-pre-wrap">' + escapeHtml(data.respuestaForense) + '</div>' +
           '</div>';
         }
@@ -577,25 +748,33 @@ function renderDashboardView() {
           html += '<div class="text-center p-4 text-xs text-slate-400">No se encontraron artículos coincidentes.</div>';
         } else {
           html += items.map((item, idx) => {
-            const href = safeUrl(item.normativa?.urlFuente);
+            const normId = item.normativa?.identificador || '';
             return '<div class="rounded-md border border-slate-800 bg-slate-950 p-3 text-xs space-y-1.5">' +
               '<div class="flex items-start justify-between gap-2">' +
-                '<span class="font-semibold text-sky-400 text-[11px]">[' + (idx + 1) + '] ' + escapeHtml(item.normativa?.titulo || item.normativa?.identificador || '') + '</span>' +
+                '<span class="font-semibold text-sky-400 text-[11px]">[' + (idx + 1) + '] ' + escapeHtml(item.normativa?.titulo || normId) + '</span>' +
                 '<span class="shrink-0 font-mono text-[10px] text-emerald-400">' + ((item.scoreSimilitud || 0) * 100).toFixed(0) + '%</span>' +
               '</div>' +
               '<div class="flex flex-wrap gap-2 text-[10px] text-slate-400">' +
-                '<span>' + escapeHtml(item.articulo || '') + '</span>' +
+                '<span class="font-semibold text-amber-300">' + escapeHtml(item.articulo || '') + '</span>' +
                 '<span>&bull; ' + escapeHtml(item.normativa?.fuero || '') + '</span>' +
                 '<span>&bull; ' + escapeHtml(item.normativa?.estadoVigencia || '') + '</span>' +
               '</div>' +
-              '<p class="text-slate-300 text-[11px] leading-relaxed line-clamp-5">' + escapeHtml(item.texto) + '</p>' +
+              '<div class="text-slate-200 text-[11.5px] leading-relaxed whitespace-pre-wrap">' + escapeHtml(item.texto) + '</div>' +
               (item.redJuridica?.alertaDerogacion ? '<div class="rounded bg-rose-950/80 px-2 py-1 text-[10px] text-rose-300">Alerta de Derogación' + (item.redJuridica.derogadaPor?.length ? ': ' + escapeHtml(item.redJuridica.derogadaPor.join(', ')) : '') + '</div>' : '') +
-              (href ? '<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] text-sky-400 hover:underline">Fuente oficial &rarr;</a>' : '') +
+              '<div class="pt-1 flex flex-wrap gap-3 items-center">' +
+                '<button data-open-norm="' + escapeHtml(normId) + '" class="btn-open-norm rounded border border-amber-500/40 bg-amber-950/30 hover:bg-amber-900/50 px-2 py-1 text-[10px] font-medium text-amber-300 transition">Leer ley completa (artículo por artículo)</button>' +
+              '</div>' +
             '</div>';
           }).join('');
         }
 
         ragResults.innerHTML = html;
+        ragResults.querySelectorAll('.btn-open-norm').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-open-norm');
+            if (id) openNormativaArticles(id);
+          });
+        });
       } catch (err) {
         ragResults.innerHTML = '<div class="rounded border border-rose-800 bg-rose-950/50 p-2.5 text-xs text-rose-300">' + escapeHtml(err.message) + '</div>';
       } finally {
